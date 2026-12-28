@@ -1,0 +1,6 @@
+{
+  "name": "CodeMobile",
+  "description": "Editor de código para Android inspirado no VS Code com destaque de sintaxe, explorador de arquivos, controle local de alterações, terminal integrado, paleta de comandos e pré-visualização ao vivo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

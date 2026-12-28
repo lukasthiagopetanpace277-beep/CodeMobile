@@ -1,0 +1,19 @@
+{
+  "name": "codemobile-terminal-backend",
+  "version": "1.0.0",
+  "description": "Real Linux PTY + Bash + WebSocket + Persistent Workspace FS backend for CodeMobile on Railway",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/backend.test.js test/auth.test.js test/api.test.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "node-pty": "^1.0.0",
+    "ws": "^8.18.0"
+  }
+}

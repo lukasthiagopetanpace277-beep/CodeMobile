@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">CodeMobile</string>
+    <string name="cd_activity_explorer">Explorador de Arquivos</string>
+    <string name="cd_activity_search">Pesquisar no Projeto</string>
+    <string name="cd_activity_scm">Controle do Código-Fonte</string>
+    <string name="cd_activity_run">Executar e Visualizar</string>
+    <string name="cd_activity_settings">Configurações</string>
+    <string name="cd_toggle_sidebar">Alternar Barra Lateral</string>
+    <string name="cd_command_palette">Abrir Paleta de Comandos</string>
+    <string name="cd_save_file">Salvar Arquivo</string>
+    <string name="cd_close_tab">Fechar Aba</string>
+    <string name="cd_new_file">Novo Arquivo</string>
+    <string name="cd_new_folder">Nova Pasta</string>
+    <string name="cd_import_file">Importar Arquivo</string>
+    <string name="cd_toggle_panel">Alternar Painel Inferior</string>
+    <string name="cd_undo">Desfazer</string>
+    <string name="cd_redo">Refazer</string>
+    <string name="cd_find">Localizar e Substituir</string>
+    <string name="cd_format">Formatar Código</string>
+    <string name="cd_run_preview">Executar Pré-visualização</string>
+    <string name="cd_more_options">Mais Opções</string>
+    <string name="cd_close_panel">Fechar Painel</string>
+    <string name="cd_clear_output">Limpar</string>
+    <string name="cd_send_command">Executar Comando</string>
+    <string name="cd_refresh">Atualizar</string>
+    <string name="cd_file_actions">Ações do Arquivo</string>
+    <string name="cd_folder_toggle">Expandir ou Recolher Pasta</string>
+    <string name="cd_export_file">Exportar Arquivo</string>
+    <string name="cd_back">Voltar</string>
+    <string name="cd_prev_match">Correspondência Anterior</string>
+    <string name="cd_next_match">Próxima Correspondência</string>
+    <string name="cd_close_search">Fechar Busca</string>
+    <string name="cd_cursor_left">Mover Cursor para a Esquerda</string>
+    <string name="cd_cursor_right">Mover Cursor para a Direita</string>
+    <string name="cd_commit_changes">Salvar Ponto de Controle</string>
+    <string name="cd_discard_changes">Descartar Alterações</string>
+</resources>

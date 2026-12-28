@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
+  <title>CodeMobile Terminal</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #141414;
+      color: #d4d4d4;
+      font-family: monospace;
+      font-size: 13px;
+      line-height: 1.4;
+      overflow: hidden;
+    }
+    #terminal {
+      width: 100%;
+      height: 100%;
+      overflow-y: auto;
+      padding: 8px 10px 44px 10px;
+      white-space: pre-wrap;
+      word-break: break-all;
+      outline: none;
+    }
+    .cursor {
+      display: inline-block;
+      width: 8px;
+      height: 14px;
+      background: #0078d4;
+      vertical-align: text-bottom;
+      animation: blink 1s steps(1, end) infinite;
+    }
+    @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+    .c30 { color: #1e1e1e; } .c31 { color: #f14c4c; } .c32 { color: #89d185; } .c33 { color: #cca700; }
+    .c34 { color: #3b8eea; } .c35 { color: #bc3fbc; } .c36 { color: #29b8db; } .c37 { color: #e5e5e5; }
+    .c90 { color: #767676; } .c91 { color: #f48771; } .c92 { color: #a6e22e; } .c93 { color: #f5f543; }
+    .c94 { color: #569cd6; } .c95 { color: #d670d6; } .c96 { color: #4ec9b0; } .c97 { color: #ffffff; }
+    .bold { font-weight: bold; }
+  </style>
+</head>
+<body>
+  <div id="terminal" tabindex="0"></div>
+  <script>
+    (function () {
+      const container = document.getElementById("terminal");
+      const cursor = document.createElement("span");
+      cursor.className = "cursor";
+
+      let currentClasses = [];
+      let buffer = "";
+
+      function escapeText(s) {
+        return s.replace(/[&<>"']/g, (ch) => ({
+          "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+        }[ch]));
+      }
+
+      function appendText(text) {
+        if (!text) return;
+        const span = document.createElement("span");
+        if (currentClasses.length) span.className = currentClasses.join(" ");
+        span.textContent = text;
+        if (cursor.parentNode === container) {
+          container.insertBefore(span, cursor);
+        } else {
+          container.appendChild(span);
+        }
+      }
+
+      function applySgr(codes) {
+        if (!codes.length) codes = [0];
+        for (const c of codes) {
+          if (c === 0) {
+            currentClasses = [];
+          } else if (c === 1) {
+            if (!currentClasses.includes("bold")) currentClasses.push("bold");
+          } else if ((c >= 30 && c <= 37) || (c >= 90 && c <= 97)) {
+            currentClasses = currentClasses.filter((x) => !/^c\d+$/.test(x));
+            currentClasses.push("c" + c);
+          } else if (c === 39) {
+            currentClasses = currentClasses.filter((x) => !/^c\d+$/.test(x));
+          }
+        }
+      }
+
+      function write(chunk) {
+        const s = String(chunk || "");
+        let i = 0;
+        let textAcc = "";
+        const flush = () => {
+          if (textAcc) { appendText(textAcc); textAcc = ""; }
+        };
+        while (i < s.length) {
+          const ch = s[i];
+          if (ch === "\x1b" && s[i + 1] === "[") {
+            flush();
+            let j = i + 2;
+            while (j < s.length && !/[A-Za-z]/.test(s[j])) j++;
+            const params = s.slice(i + 2, j);
+            const cmd = s[j] || "";
+            if (cmd === "m") {
+              const codes = params.split(";").map((x) => parseInt(x, 10)).filter((n) => !Number.isNaN(n));
+              applySgr(codes);
+            } else if (cmd === "J" && (params === "2" || params === "3")) {
+              clear();
+            }
+            i = j + 1;
+            continue;
+          }
+          if (ch === "\r") {
+            if (s[i + 1] === "\n") {
+              textAcc += "\n";
+              i += 2;
+              continue;
+            }
+            i++;
+            continue;
+          }
+          if (ch === "\x08") {
+            flush();
+            const last = cursor.previousSibling;
+            if (last && last.textContent && last.textContent.length > 0) {
+              last.textContent = last.textContent.slice(0, -1);
+              if (!last.textContent.length) container.removeChild(last);
+            }
+            i++;
+            continue;
+          }
+          textAcc += ch;
+          i++;
+        }
+        flush();
+        if (cursor.parentNode !== container) container.appendChild(cursor);
+        container.scrollTop = container.scrollHeight;
+      }
+
+      function clear() {
+        container.textContent = "";
+        container.appendChild(cursor);
+      }
+
+      function reportSize() {
+        const charW = 7.8;
+        const lineH = 18.2;
+        const cols = Math.max(20, Math.floor((container.clientWidth - 20) / charW));
+        const rows = Math.max(5, Math.floor((container.clientHeight - 16) / lineH));
+        if (window.AndroidTerminal && typeof window.AndroidTerminal.onResize === "function") {
+          window.AndroidTerminal.onResize(cols, rows);
+        }
+      }
+
+      function setColors(bg, fg, accent) {
+        if (bg) document.body.style.background = bg;
+        if (fg) document.body.style.color = fg;
+        if (accent) cursor.style.background = accent;
+      }
+
+      container.addEventListener("keydown", (e) => {
+        if (!window.AndroidTerminal || typeof window.AndroidTerminal.onInput !== "function") return;
+        if (e.ctrlKey && e.key.length === 1) {
+          const code = e.key.toUpperCase().charCodeAt(0) - 64;
+          if (code >= 1 && code <= 26) {
+            window.AndroidTerminal.onInput(String.fromCharCode(code));
+            e.preventDefault();
+            return;
+          }
+        }
+        if (e.key === "Enter") { window.AndroidTerminal.onInput("\r"); e.preventDefault(); }
+        else if (e.key === "Backspace") { window.AndroidTerminal.onInput("\x7f"); e.preventDefault(); }
+        else if (e.key === "Tab") { window.AndroidTerminal.onInput("\t"); e.preventDefault(); }
+        else if (e.key === "ArrowUp") { window.AndroidTerminal.onInput("\x1b[A"); e.preventDefault(); }
+        else if (e.key === "ArrowDown") { window.AndroidTerminal.onInput("\x1b[B"); e.preventDefault(); }
+        else if (e.key === "ArrowRight") { window.AndroidTerminal.onInput("\x1b[C"); e.preventDefault(); }
+        else if (e.key === "ArrowLeft") { window.AndroidTerminal.onInput("\x1b[D"); e.preventDefault(); }
+        else if (e.key === "Escape") { window.AndroidTerminal.onInput("\x1b"); e.preventDefault(); }
+        else if (e.key.length === 1) { window.AndroidTerminal.onInput(e.key); e.preventDefault(); }
+      });
+
+      window.TermBridge = { write, clear, fit: reportSize, setColors };
+      container.appendChild(cursor);
+      window.addEventListener("resize", reportSize);
+      setTimeout(() => {
+        reportSize();
+        if (window.AndroidTerminal && typeof window.AndroidTerminal.onReady === "function") {
+          window.AndroidTerminal.onReady();
+        }
+      }, 60);
+    })();
+  </script>
+</body>
+</html>
