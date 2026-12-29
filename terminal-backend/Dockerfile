@@ -1,30 +1,32 @@
-# Multi-user real Linux terminal environment for CodeMobile (Railway)
-FROM node:20-bookworm-slim
+FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
     NODE_ENV=production \
     PORT=8080 \
     WORKSPACES_ROOT=/data/workspaces \
     ALLOW_OS_USER_PROVISION=true \
-    TERM=xterm-256color
+    TERM=xterm-256color \
+    LANG=C.UTF-8
 
-# Install node-pty native build deps + real Linux dev tools (Bash, Zsh, Python, Git, GCC/G++, Java, editors)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash \
-    zsh \
     build-essential \
     ca-certificates \
     curl \
-    default-jdk-headless \
-    g++ \
-    gcc \
     git \
-    make \
-    nano \
+    nodejs \
+    npm \
+    openssh-server \
     python3 \
     python3-pip \
     python3-venv \
+    sudo \
+    zsh \
+    nano \
     vim-tiny \
+    htop \
+    unzip \
+    zip \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -33,17 +35,16 @@ COPY package.json ./
 RUN npm install --omit=dev && npm rebuild node-pty
 
 COPY src ./src
-
-# Persistent volume directory for auth store + isolated 0700 user home directories
-RUN mkdir -p /data/workspaces/.auth /data/workspaces/homes \
+COPY start.sh /usr/local/bin/codemobile-start
+RUN chmod 0755 /usr/local/bin/codemobile-start \
+    && mkdir -p /data/workspaces/.auth /data/workspaces/homes /run/sshd \
     && chmod 700 /data/workspaces/.auth \
-    && chmod 711 /data/workspaces/homes
+    && chmod 711 /data/workspaces/homes \
+    && ssh-keygen -A
 
-# NOTE: This control daemon runs useradd + pty.spawn({ uid, gid }) strictly so EVERY
-# user shell executes as its own unprivileged Linux user (cm_<username>) with zero sudo.
-EXPOSE 8080
+EXPOSE 8080 22
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD curl -fsS "http://127.0.0.1:${PORT}/health" || exit 1
 
-CMD ["node", "src/server.js"]
+CMD ["/usr/local/bin/codemobile-start"]
