@@ -32,10 +32,10 @@ jobs:
           image="ubuntu-26.04-server-cloudimg-amd64.img"
           base="https://cloud-images.ubuntu.com/releases/26.04/release"
           curl --fail --location --retry 3 "$base/SHA256SUMS" -o SHA256SUMS
-          grep -E "[[:space:]]${image//./\.}$" SHA256SUMS | head -n 1 > image.sha256
+          awk -v image="$image" '$2 == image { $2 = "/tmp/" image; print; found = 1 } END { if (!found) exit 1 }' SHA256SUMS > image.sha256
           test -s image.sha256
           curl --fail --location --retry 3 "$base/$image" -o "$image"
-          sha256sum --check --status <(sed "s#\*\?${image//./\.}#/tmp/$image#" image.sha256)
+          sha256sum --check image.sha256
           qemu-img info "$image"
           echo "QEMU_BASE_IMAGE=/tmp/$image" >> "$GITHUB_ENV"
       - name: Boot Ubuntu and prove SSH works through QemuManager
