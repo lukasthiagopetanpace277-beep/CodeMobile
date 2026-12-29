@@ -10,7 +10,7 @@ const { extractRequestToken, hashSessionToken } = require('./auth');
 const { createAuthRouter } = require('./authRoutes');
 const { provisionLinuxUser } = require('./linuxUsers');
 const { createFsRouter } = require('./fsRoutes');
-const { PtyManager } = require('./ptyManager');
+const { PtyManager } = require('./ptyManager');\nconst { QemuManager } = require('./qemuManager');
 
 function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
   const MAX_WS_MESSAGE_BYTES = Number(process.env.MAX_WS_MESSAGE_BYTES || 65536);
@@ -37,7 +37,7 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
     }
   }
 
-  const ptyManager = new PtyManager();
+  const ptyManager = new PtyManager();\n  const qemuManager = new QemuManager();
   const { router: authRouter, requireSession } = createAuthRouter({
     authStore,
     ptyManager,
@@ -74,7 +74,7 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
       needsSetup: authStore.countUsers() === 0,
       uptimeSec: Math.round(process.uptime()),
       activeSessions: ptyManager.sessions.size,
-      usersCount: authStore.countUsers(),
+      usersCount: authStore.countUsers(),\n      qemu: { enabled: qemuManager.enabled },
     });
   });
 
@@ -83,7 +83,7 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
   app.use('/api', authRouter);
 
   // Authenticated user-scoped filesystem routes (uses req.authUser.homeDir)
-  app.use('/api/fs', requireSession, createFsRouter());
+  app.use('/api/fs', requireSession, createFsRouter());\n\n  // QEMU lifecycle is authenticated and isolated by the server-derived user ID.\n  app.get('/api/qemu', requireSession, (req, res) => {\n    res.json(qemuManager.status(req.authUser.id));\n  });\n  app.post('/api/qemu/start', requireSession, async (req, res) => {\n    try { res.status(202).json(await qemuManager.start(req.authUser.id)); }\n    catch (err) { res.status(503).json({ error: err.message || 'Não foi possível iniciar a VM.' }); }\n  });\n  app.post('/api/qemu/stop', requireSession, async (req, res) => {\n    try { ptyManager.closeSessionsByUser(req.authUser.id); res.json(await qemuManager.stop(req.authUser.id)); }\n    catch (err) { res.status(500).json({ error: err.message || 'Não foi possível parar a VM.' }); }\n  });
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({
@@ -307,7 +307,7 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
   }, 30000);
   if (typeof heartbeat.unref === 'function') heartbeat.unref();
 
-  return { app, server, wss, authStore, ptyManager, heartbeat };
+  return { app, server, wss, authStore, ptyManager, qemuManager, heartbeat };
 }
 
 if (require.main === module) {
@@ -323,7 +323,7 @@ if (require.main === module) {
 
   const shutdown = () => {
     clearInterval(instance.heartbeat);
-    instance.ptyManager.shutdownAll();
+    instance.ptyManager.shutdownAll();\n    instance.qemuManager.shutdownAll();
     instance.wss.close();
     instance.server.close(() => process.exit(0));
   };
