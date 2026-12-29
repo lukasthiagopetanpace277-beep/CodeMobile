@@ -50,6 +50,7 @@ class PtyManager {
     const shell = target === 'qemu' ? 'ssh' : resolveShellPath(authUser.shell || '/bin/bash');
     const commandArgs = target === 'qemu' ? [
       '-tt', '-e', 'none',
+      '-F', '/dev/null',
       '-i', sshConfig.privateKey,
       '-p', String(sshConfig.port),
       '-o', 'BatchMode=yes',
@@ -57,6 +58,9 @@ class PtyManager {
       '-o', 'StrictHostKeyChecking=no',
       '-o', 'UserKnownHostsFile=/dev/null',
       '-o', 'PermitLocalCommand=no',
+      '-o', 'ProxyCommand=none',
+      '-o', 'ProxyJump=none',
+      '-o', 'ClearAllForwardings=yes',
       '-o', 'ConnectTimeout=10',
       '-o', 'ServerAliveInterval=20',
       '-o', 'ServerAliveCountMax=3',
