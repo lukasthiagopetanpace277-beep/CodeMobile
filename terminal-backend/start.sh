@@ -27,7 +27,8 @@ PermitRootLogin no
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PubkeyAuthentication yes
-AuthorizedKeysFile .ssh/authorized_keys
+# Use the persistent volume path explicitly; the existing ubuntu account has /home/ubuntu as its passwd home.
+AuthorizedKeysFile /data/home/ubuntu/.ssh/authorized_keys
 AllowUsers ubuntu
 X11Forwarding no
 AllowTcpForwarding no
