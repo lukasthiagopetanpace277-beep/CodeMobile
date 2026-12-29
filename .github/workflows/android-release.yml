@@ -68,7 +68,6 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           names=(ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD)
@@ -87,7 +86,7 @@ jobs:
             exit 1
           else
             if [ -z "$GH_SECRETS_TOKEN" ]; then
-              echo "::error::First-time setup needs one repository secret named GH_SECRETS_TOKEN. Create a fine-grained token with Actions: Read and write for this repository, then add it once. The workflow will generate and save the four signing secrets automatically."
+              echo "::error::First-time setup needs one repository secret named GH_SECRETS_TOKEN. Create a fine-grained token with Secrets: Read and write for this repository, then add it once. The workflow will generate and save the four signing secrets automatically."
               exit 1
             fi
 
