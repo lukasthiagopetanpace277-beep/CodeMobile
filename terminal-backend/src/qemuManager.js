@@ -169,9 +169,9 @@ class QemuManager {
       if (!vm || vm.child.exitCode !== null) throw new Error('A VM Ubuntu encerrou durante a inicialização.');
       try {
         await run('ssh', [
-          '-i', config.privateKey, '-p', String(config.port),
+          '-F', '/dev/null', '-i', config.privateKey, '-p', String(config.port),
           '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
-          '-o', 'UserKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=3',
+          '-o', 'UserKnownHostsFile=/dev/null', '-o', 'ProxyCommand=none', '-o', 'ProxyJump=none', '-o', 'ConnectTimeout=3',
           '-o', 'LogLevel=ERROR', 'ubuntu@127.0.0.1', 'true'
         ], 5000);
         vm.state = 'running';
