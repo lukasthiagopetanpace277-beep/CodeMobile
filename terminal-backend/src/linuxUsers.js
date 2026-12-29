@@ -74,6 +74,31 @@ function setLinuxSudoAccess(linuxUsername, enabled) {
  * Configure the Linux password through chpasswd stdin. The secret is never
  * placed in argv, environment variables, persistent storage, or application logs.
  */
+function readLinuxPasswordHash(linuxUsername) {
+  const shadow = fs.readFileSync('/etc/shadow', 'utf8');
+  const row = shadow.split('\n').find((line) => line.startsWith(`${linuxUsername}:`));
+  const hash = row ? row.split(':')[1] : '';
+  if (!hash || hash === '!' || hash === '*' || hash.startsWith('!')) {
+    throw new Error('Não foi possível confirmar a senha Linux configurada.');
+  }
+  return hash;
+}
+
+function setLinuxPasswordHash(linuxUsername, passwordHash) {
+  if (!/^\$(?:y|6)\$/.test(String(passwordHash || '')) || passwordHash.length > 256) {
+    throw new Error('Hash de senha Linux persistido inválido.');
+  }
+  if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
+    throw new Error('O backend precisa executar como root para restaurar a senha Linux.');
+  }
+  if (!lookupPasswdEntry(linuxUsername)) throw new Error('Conta Linux ainda não foi provisionada.');
+  try {
+    execFileSync('usermod', ['-p', passwordHash, linuxUsername], { stdio: 'ignore', timeout: 10000 });
+  } catch {
+    throw new Error('Não foi possível restaurar a senha da conta Linux.');
+  }
+}
+
 function setLinuxPassword(linuxUsername, password) {
   if (typeof password !== 'string' || password.length < 8 || password.length > 128 ||
       /[\r\n\0]/.test(password)) {
@@ -157,7 +182,18 @@ function provisionLinuxUser(appUsername, baseWorkspacesRoot, preferredShell = '/
 
   if (allowOsProvision && runningAsRoot && existing) {
     setLinuxSudoAccess(linuxUsername, Boolean(options.sudo));
-    if (typeof options.password === 'string') setLinuxPassword(linuxUsername, options.password);
+    let linuxPasswordHash = options.passwordHash || null;
+    if (typeof options.password === 'string') linuxPasswordHash = setLinuxPassword(linuxUsername, options.password);
+    else if (linuxPasswordHash) setLinuxPasswordHash(linuxUsername, linuxPasswordHash);
+    return {
+      linuxUsername,
+      homeDir: resolvedHome,
+      shell: existing.shell,
+      uid: existing.uid,
+      gid: existing.gid,
+      osProvisioned,
+      linuxPasswordHash,
+    };
   }
 
   return {
@@ -167,6 +203,7 @@ function provisionLinuxUser(appUsername, baseWorkspacesRoot, preferredShell = '/
     uid: existing ? existing.uid : null,
     gid: existing ? existing.gid : null,
     osProvisioned,
+    linuxPasswordHash: null,
   };
 }
 
@@ -175,6 +212,7 @@ module.exports = {
   resolveShellPath,
   lookupPasswdEntry,
   setLinuxPassword,
+  setLinuxPasswordHash,
   setLinuxSudoAccess,
   provisionLinuxUser,
 };
