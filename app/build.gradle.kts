@@ -16,8 +16,9 @@ android {
     applicationId = "com.aistudio.codemobile.qrxkvn"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    // Keep every published APK upgradeable: GitHub Actions supplies the unique run number.
+    versionCode = providers.gradleProperty("appVersionCode").orNull?.toInt() ?: 1
+    versionName = "1.0.${providers.gradleProperty("appVersionCode").orNull ?: "1"}"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
