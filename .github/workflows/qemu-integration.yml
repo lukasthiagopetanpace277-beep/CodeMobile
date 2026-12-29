@@ -30,12 +30,10 @@ jobs:
         run: |
           set -euo pipefail
           image="ubuntu-26.04-server-cloudimg-amd64.img"
-          base="https://cloud-images.ubuntu.com/releases/26.04/release"
+          base="https://cloud-images.ubuntu.com/releases/releases/26.04/release"
           curl --fail --location --retry 3 "$base/SHA256SUMS" -o SHA256SUMS
-          awk -v image="$image" '$2 == image { $2 = "/tmp/" image; print; found = 1 } END { if (!found) exit 1 }' SHA256SUMS > image.sha256
-          test -s image.sha256
           curl --fail --location --retry 3 "$base/$image" -o "$image"
-          sha256sum --check image.sha256
+          sha256sum --check --ignore-missing SHA256SUMS | grep -F "$image: OK"
           qemu-img info "$image"
           echo "QEMU_BASE_IMAGE=/tmp/$image" >> "$GITHUB_ENV"
       - name: Boot Ubuntu and prove SSH works through QemuManager
@@ -49,7 +47,6 @@ jobs:
           node <<'NODE'
           const { QemuManager } = require('./src/qemuManager');
           const { execFileSync } = require('node:child_process');
-          const fs = require('node:fs');
           const manager = new QemuManager({
             enabled: true,
             root: process.env.QEMU_DATA_DIR,
