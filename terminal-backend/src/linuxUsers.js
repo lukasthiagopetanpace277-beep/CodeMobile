@@ -116,8 +116,9 @@ function setLinuxPassword(linuxUsername, password) {
       stdio: ['pipe', 'ignore', 'ignore'],
       timeout: 10000,
     });
+    return readLinuxPasswordHash(linuxUsername);
   } catch {
-    throw new Error('Não foi possível sincronizar a senha da conta Linux.');
+    throw new Error('Não foi possível sincronizar a senha da conta Linux.')
   }
 }
 
