@@ -323,6 +323,8 @@ fun IdeScreen(viewModel: IdeViewModel) {
                                     },
                                     onDragResize = viewModel::adjustPanelHeight,
                                     onSetTerminalMode = viewModel.remoteTerminal::setMode,
+                                    onSetQemuMode = viewModel.remoteTerminal::setQemuMode,
+                                    onStopQemu = viewModel.remoteTerminal::stopQemu,
                                     onConnectRemote = viewModel.remoteTerminal::connect,
                                     onDisconnectRemote = viewModel.remoteTerminal::disconnect,
                                     onOpenRemoteConfig = viewModel.remoteTerminal::openConfigDialog,
