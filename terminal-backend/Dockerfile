@@ -29,6 +29,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     zip \
     && rm -rf /var/lib/apt/lists/*
 
+# Fail the image build if Node.js 20+ or npm are not available in the Ubuntu image.
+RUN node --version && npm --version \
+    && node -e "if (Number(process.versions.node.split('.')[0]) < 20) process.exit(1)"
+
 WORKDIR /app
 
 COPY package.json ./
