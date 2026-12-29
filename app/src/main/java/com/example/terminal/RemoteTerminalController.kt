@@ -60,7 +60,10 @@ class RemoteTerminalController(
     }
 
     fun stopQemu() {
-        wsClient.sendStopQemu()
+        if (!wsClient.sendStopQemu()) {
+            onLog("[Ubuntu VM] Conecte o terminal antes de solicitar o desligamento.", true)
+            return
+        }
         _state.update { it.copy(sessions = emptyList(), activeSessionId = null, useQemuGuest = false) }
         onLog("[Ubuntu VM] Solicitação para desligar a VM enviada.", false)
     }
@@ -349,6 +352,7 @@ class RemoteTerminalController(
 
             is TerminalWsEvent.SessionStateChanged -> {
                 when (event.state) {
+                    "qemu_stopped" -> onLog("[Ubuntu VM] VM desligada.", false)
                     "ready" -> {
                         val sid = event.sessionId ?: return
                         _state.update { st ->
