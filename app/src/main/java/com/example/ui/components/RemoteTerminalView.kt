@@ -276,6 +276,20 @@ fun RemoteTerminalView(
             return@Column
         }
 
+        if (config.serverUrl.contains("ubuntu-2604-1-x64-production.up.railway.app", ignoreCase = true)) {
+            Text(
+                text = "Node.js e npm já estão instalados neste servidor: use node --version e npm --version. O usuário Linux do CodeMobile não possui privilégios sudo; instalações do sistema são administradas pelo servidor.",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(p.titleBarBg)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                color = p.textSecondary,
+                fontFamily = InterFontFamily,
+                fontSize = 10.sp,
+                lineHeight = 13.sp
+            )
+        }
+
         // Real PTY output viewport (Native ANSI by default, optional xterm WebView bridge)
         if (config.rendererMode == TerminalRendererMode.XTERM_WEBVIEW) {
             XtermBridgeViewport(
