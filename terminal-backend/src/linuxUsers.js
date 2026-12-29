@@ -61,7 +61,7 @@ function setLinuxSudoAccess(linuxUsername, enabled) {
   }
   try {
     const groups = execFileSync('id', ['-nG', linuxUsername], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-      .trim().split(/\\s+/);
+      .trim().split(/\s+/);
     const alreadyInSudo = groups.includes('sudo');
     if (enabled && !alreadyInSudo) {
       execFileSync('usermod', ['-aG', 'sudo', linuxUsername], { stdio: 'ignore' });
