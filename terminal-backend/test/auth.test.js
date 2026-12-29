@@ -34,6 +34,7 @@ test('validators enforce username, email, and password constraints', () => {
   assert.equal(validateEmail('invalido').ok, false);
   assert.equal(validatePassword('1234567').ok, false);
   assert.equal(validatePassword('12345678').ok, true);
+  assert.equal(validatePassword('senha\\nquebrada').ok, false);
 });
 
 test('multi-user AuthStore isolates accounts, enforces token hashes, and revokes sessions', () => {
@@ -71,6 +72,10 @@ test('multi-user AuthStore isolates accounts, enforces token hashes, and revokes
       createdAt: Date.now(),
       updatedAt: Date.now(),
     });
+
+    store.updateUser(u1.id, { linuxPasswordHash: '$y$j9T$example$hash' });
+    const reloadedStore = new AuthStore(tmpRoot);
+    assert.equal(reloadedStore.findUserById(u1.id).linuxPasswordHash, '$y$j9T$example$hash');
 
     const token = generateSessionToken();
     const tokenHash = hashSessionToken(token);
