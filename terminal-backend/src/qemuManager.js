@@ -27,6 +27,7 @@ class QemuManager {
     this.root = options.root || process.env.QEMU_DATA_DIR || '/data/qemu';
     this.baseImage = options.baseImage || process.env.QEMU_BASE_IMAGE || path.join(this.root, 'ubuntu-base.img');
     this.memoryMb = clamp(Number(options.memoryMb || process.env.QEMU_MEMORY_MB || DEFAULT_MEMORY_MB), 256, MAX_MEMORY_MB);
+    this.maxVms = clamp(Number(options.maxVms || process.env.QEMU_MAX_VMS || 1), 1, 4);
     this.qemuBin = options.qemuBin || process.env.QEMU_SYSTEM_BIN || 'qemu-system-x86_64';
     this.imgBin = options.imgBin || process.env.QEMU_IMG_BIN || 'qemu-img';
     this.cloudLocaldsBin = options.cloudLocaldsBin || 'cloud-localds';
@@ -49,6 +50,8 @@ class QemuManager {
       if (current.state === 'starting') return this.waitForSsh(userId);
       this.vms.delete(key);
     }
+    const activeVms = Array.from(this.vms.values()).filter(vm => vm.state === 'starting' || vm.state === 'running').length;
+    if (activeVms >= this.maxVms) throw new Error('Limite de VMs simultâneas atingido neste servidor.');
     if (!fs.existsSync(this.baseImage)) throw new Error('Imagem base Ubuntu ausente. Provisione e valide QEMU_BASE_IMAGE antes de habilitar a VM.');
     await fs.promises.mkdir(this.root, { recursive: true, mode: 0o700 });
     const dir = path.join(this.root, key);
