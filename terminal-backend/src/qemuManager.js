@@ -32,6 +32,7 @@ class QemuManager {
     this.imgBin = options.imgBin || process.env.QEMU_IMG_BIN || 'qemu-img';
     this.cloudLocaldsBin = options.cloudLocaldsBin || 'cloud-localds';
     this.vms = new Map();
+    this.starting = new Map();
   }
 
   status(userId) {
@@ -43,6 +44,19 @@ class QemuManager {
 
   async start(userId) {
     const key = this._key(userId);
+    if (this.starting.has(key)) return this.starting.get(key);
+    const current = this.vms.get(key);
+    if (current && current.state === 'running') return this.status(userId);
+    if (current && current.state === 'starting') return this.waitForSsh(userId);
+    const activeVms = Array.from(this.vms.values()).filter(vm => vm.state === 'starting' || vm.state === 'running').length;
+    if (activeVms + this.starting.size >= this.maxVms) throw new Error('Limite de VMs simultâneas atingido neste servidor.');
+    const pending = this._start(userId, key);
+    this.starting.set(key, pending);
+    try { return await pending; }
+    finally { if (this.starting.get(key) === pending) this.starting.delete(key); }
+  }
+
+  async _start(userId, key) {
     if (!this.enabled) throw new Error('QEMU está desabilitado neste ambiente.');
     if (this.vms.has(key)) {
       const current = this.vms.get(key);
@@ -50,8 +64,6 @@ class QemuManager {
       if (current.state === 'starting') return this.waitForSsh(userId);
       this.vms.delete(key);
     }
-    const activeVms = Array.from(this.vms.values()).filter(vm => vm.state === 'starting' || vm.state === 'running').length;
-    if (activeVms >= this.maxVms) throw new Error('Limite de VMs simultâneas atingido neste servidor.');
     if (!fs.existsSync(this.baseImage)) throw new Error('Imagem base Ubuntu ausente. Provisione e valide QEMU_BASE_IMAGE antes de habilitar a VM.');
     await fs.promises.mkdir(this.root, { recursive: true, mode: 0o700 });
     const dir = path.join(this.root, key);
@@ -109,6 +121,10 @@ class QemuManager {
 
   async stop(userId) {
     const key = this._key(userId);
+    const pending = this.starting.get(key);
+    if (pending) {
+      try { await pending; } catch { /* startup failed; still perform cleanup */ }
+    }
     const vm = this.vms.get(key);
     if (!vm) return { enabled: this.enabled, state: 'stopped' };
     if (vm.child && vm.state !== 'stopped') {
