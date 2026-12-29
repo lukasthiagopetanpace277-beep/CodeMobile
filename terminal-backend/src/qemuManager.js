@@ -128,7 +128,7 @@ class QemuManager {
     return { host: '127.0.0.1', port: vm.sshPort, privateKey: vm.privateKey, username: 'ubuntu' };
   }
 
-  _key(userId) {
+  shutdownAll() {\n    for (const vm of this.vms.values()) {\n      try { vm.child?.kill('SIGTERM'); } catch { /* process already exited */ }\n      vm.state = 'stopped';\n    }\n    this.vms.clear();\n  }\n\n  _key(userId) {
     if (typeof userId !== 'string' || !userId.trim()) throw new Error('Usuário autenticado inválido.');
     return crypto.createHash('sha256').update(userId).digest('hex').slice(0, 24);
   }
