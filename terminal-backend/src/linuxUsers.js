@@ -45,10 +45,62 @@ function lookupPasswdEntry(linuxUsername) {
 }
 
 /**
- * Provisions a real individual Linux OS user with an isolated 0700 home directory
- * on the persistent volume. Uses execFileSync with argument arrays (zero shell injection).
+ * Apply sudo membership according to the CodeMobile role.
+ * Only the first/admin account receives sudo; ordinary users stay unprivileged
+ * so they cannot escape per-user filesystem/process isolation.
  */
-function provisionLinuxUser(appUsername, baseWorkspacesRoot, preferredShell = '/bin/bash') {
+function setLinuxSudoAccess(linuxUsername, enabled) {
+  if (!/^cm_[a-z][a-z0-9_]{2,24}$/.test(String(linuxUsername || ''))) {
+    throw new Error('Identidade Linux inválida.');
+  }
+  if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
+    throw new Error('O backend precisa executar como root para configurar permissões Linux.');
+  }
+  if (!lookupPasswdEntry(linuxUsername)) {
+    throw new Error('Conta Linux ainda não foi provisionada.');
+  }
+  try {
+    if (enabled) {
+      execFileSync('usermod', ['-aG', 'sudo', linuxUsername], { stdio: 'ignore' });
+    } else {
+      execFileSync('gpasswd', ['-d', linuxUsername, 'sudo'], { stdio: 'ignore' });
+    }
+  } catch {
+    throw new Error('Não foi possível atualizar as permissões sudo da conta Linux.');
+  }
+}
+
+/**
+ * Configure the Linux password through chpasswd stdin. The secret is never
+ * placed in argv, environment variables, persistent storage, or application logs.
+ */
+function setLinuxPassword(linuxUsername, password) {
+  if (typeof password !== 'string' || password.length < 8 || password.length > 128 ||
+      /[\r\n\0]/.test(password)) {
+    throw new Error('Senha Linux inválida.');
+  }
+  if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
+    throw new Error('O backend precisa executar como root para configurar a senha Linux.');
+  }
+  if (!lookupPasswdEntry(linuxUsername)) {
+    throw new Error('Conta Linux ainda não foi provisionada.');
+  }
+  try {
+    execFileSync('chpasswd', [], {
+      input: Buffer.from(`${linuxUsername}:${password}\n`, 'utf8'),
+      stdio: ['pipe', 'ignore', 'ignore'],
+      timeout: 10000,
+    });
+  } catch {
+    throw new Error('Não foi possível sincronizar a senha da conta Linux.');
+  }
+}
+
+/**
+ * Creates an OS identity and persistent home. The caller supplies the current
+ * authenticated password only for the duration of this request; it is not saved.
+ */
+function provisionLinuxUser(appUsername, baseWorkspacesRoot, preferredShell = '/bin/bash', options = {}) {
   const linuxUsername = deriveLinuxUsername(appUsername);
   const homesBase = path.join(path.resolve(baseWorkspacesRoot), 'homes');
   fs.mkdirSync(homesBase, { recursive: true, mode: 0o711 });
@@ -69,25 +121,21 @@ function provisionLinuxUser(appUsername, baseWorkspacesRoot, preferredShell = '/
       existing = lookupPasswdEntry(linuxUsername);
       osProvisioned = Boolean(existing);
     } catch {
-      // Fall back to existing check if account race occurred
       existing = lookupPasswdEntry(linuxUsername);
-      osProvisioned = Boolean(existing);
+      if (!existing) throw new Error('Não foi possível criar a conta Linux.');
+      osProvisioned = true;
     }
   }
 
-  // Ensure isolated personal directory exists with strict POSIX 0700 permissions
   const resolvedHome = existing ? existing.homeDir : homeDir;
   fs.mkdirSync(resolvedHome, { recursive: true, mode: 0o700 });
   try {
     fs.chmodSync(resolvedHome, 0o700);
-    if (existing && runningAsRoot) {
-      fs.chownSync(resolvedHome, existing.uid, existing.gid);
-    }
+    if (existing && runningAsRoot) fs.chownSync(resolvedHome, existing.uid, existing.gid);
   } catch {
-    // Best-effort on non-root dev environments
+    // Non-root development environments cannot change ownership.
   }
 
-  // Seed clean .bashrc if missing so prompt & UTF-8 locale load cleanly
   const bashrcPath = path.join(resolvedHome, '.bashrc');
   if (!fs.existsSync(bashrcPath)) {
     const rcContent = [
@@ -101,12 +149,15 @@ function provisionLinuxUser(appUsername, baseWorkspacesRoot, preferredShell = '/
     ].join('\n');
     try {
       fs.writeFileSync(bashrcPath, rcContent, { encoding: 'utf8', mode: 0o600 });
-      if (existing && runningAsRoot) {
-        fs.chownSync(bashrcPath, existing.uid, existing.gid);
-      }
+      if (existing && runningAsRoot) fs.chownSync(bashrcPath, existing.uid, existing.gid);
     } catch {
-      // Ignore if directory read-only
+      // Ignore read-only development directories.
     }
+  }
+
+  if (allowOsProvision && runningAsRoot && existing) {
+    setLinuxSudoAccess(linuxUsername, Boolean(options.sudo));
+    if (typeof options.password === 'string') setLinuxPassword(linuxUsername, options.password);
   }
 
   return {
@@ -123,5 +174,7 @@ module.exports = {
   deriveLinuxUsername,
   resolveShellPath,
   lookupPasswdEntry,
+  setLinuxPassword,
+  setLinuxSudoAccess,
   provisionLinuxUser,
 };
