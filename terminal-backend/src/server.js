@@ -98,7 +98,7 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
   });
   app.post('/api/qemu/stop', requireSession, async (req, res) => {
     try {
-      ptyManager.closeSessionsByUser(req.authUser.id);
+      ptyManager.closeSessionsByUser(req.authUser.id, 'qemu');
       res.json(await qemuManager.stop(req.authUser.id));
     } catch (err) { res.status(500).json({ error: err.message || 'Não foi possível parar a VM.' }); }
   });
@@ -295,6 +295,17 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
           const { sessionId, cols, rows } = msg;
           if (attachedListeners.has(sessionId)) {
             ptyManager.resize(sessionId, liveUser.id, cols, rows);
+          }
+          break;
+        }
+
+        case 'stop_qemu': {
+          try {
+            ptyManager.closeSessionsByUser(liveUser.id, 'qemu');
+            const stopped = await qemuManager.stop(liveUser.id);
+            sendJson(ws, { type: 'session_state', state: 'qemu_stopped', ...stopped });
+          } catch (err) {
+            sendJson(ws, { type: 'error', message: err.message || 'Não foi possível desligar a VM.' });
           }
           break;
         }
