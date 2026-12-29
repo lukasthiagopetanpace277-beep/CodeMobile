@@ -21,6 +21,7 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
   // Recreate OS users at boot from persistent account records and password hashes.
   if (process.env.ALLOW_OS_USER_PROVISION !== 'false' && typeof process.getuid === 'function' && process.getuid() === 0) {
     for (const savedUser of authStore.listUsers()) {
+      if (!savedUser.linuxPasswordHash) authStore.revokeUserSessions(savedUser.id);
       const identity = provisionLinuxUser(savedUser.username, workspacesRootProvider(), savedUser.shell, {
         passwordHash: savedUser.linuxPasswordHash || null,
         sudo: savedUser.role === 'admin',
