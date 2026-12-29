@@ -128,7 +128,45 @@ class QemuManager {
     return { host: '127.0.0.1', port: vm.sshPort, privateKey: vm.privateKey, username: 'ubuntu' };
   }
 
-  shutdownAll() {\n    for (const vm of this.vms.values()) {\n      try { vm.child?.kill('SIGTERM'); } catch { /* process already exited */ }\n      vm.state = 'stopped';\n    }\n    this.vms.clear();\n  }\n\n  _key(userId) {
+  async waitForSsh(userId, timeoutMs = 90000) {
+    const config = this.sshConfig(userId);
+    const started = Date.now();
+    let lastError = null;
+    while (Date.now() - started < timeoutMs) {
+      const vm = this.vms.get(this._key(userId));
+      if (!vm || vm.child.exitCode !== null) throw new Error('A VM Ubuntu encerrou durante a inicialização.');
+      try {
+        await run('ssh', [
+          '-i', config.privateKey,
+          '-p', String(config.port),
+          '-o', 'BatchMode=yes',
+          '-o', 'StrictHostKeyChecking=no',
+          '-o', 'UserKnownHostsFile=/dev/null',
+          '-o', 'ConnectTimeout=3',
+          '-o', 'LogLevel=ERROR',
+          'ubuntu@127.0.0.1',
+          'true'
+        ], 5000);
+        vm.state = 'running';
+        return this.status(userId);
+      } catch (err) {
+        lastError = err;
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+    }
+    await this.stop(userId);
+    throw new Error('Tempo esgotado aguardando o Ubuntu e o SSH. ' + (lastError?.message || ''));
+  }
+
+  shutdownAll() {
+    for (const vm of this.vms.values()) {
+      try { vm.child?.kill('SIGTERM'); } catch { /* process already exited */ }
+      vm.state = 'stopped';
+    }
+    this.vms.clear();
+  }
+
+  _key(userId) {
     if (typeof userId !== 'string' || !userId.trim()) throw new Error('Usuário autenticado inválido.');
     return crypto.createHash('sha256').update(userId).digest('hex').slice(0, 24);
   }
@@ -137,7 +175,7 @@ class QemuManager {
 function clamp(n, min, max) {
   return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : DEFAULT_MEMORY_MB;
 }
-function run(command, args) {
+function run(command, args, timeoutMs = 0) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
