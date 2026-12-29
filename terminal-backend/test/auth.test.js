@@ -119,9 +119,9 @@ test('Linux account accepts the CodeMobile password with sudo and restores from 
   const password = 'CodeMobile-CI-Password-2026!';
   const linuxUsername = deriveLinuxUsername(username);
   const runSudoCheck = (expectedPassword) => execFileSync(
-    'runuser',
+    'sudo',
     ['-u', linuxUsername, '--', 'sudo', '-S', '-k', '-p', '', 'id', '-u'],
-    { input: `${expectedPassword}\n`, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }
+    { input: `${expectedPassword}\n`, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], timeout: 15000 }
   ).trim();
 
   try {
