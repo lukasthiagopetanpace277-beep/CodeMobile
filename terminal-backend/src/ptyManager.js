@@ -211,10 +211,10 @@ class PtyManager {
     return killed;
   }
 
-  closeSessionsByUser(userId) {
+  closeSessionsByUser(userId, target = null) {
     let killed = 0;
     for (const [id, session] of Array.from(this.sessions.entries())) {
-      if (session.userId === userId) {
+      if (session.userId === userId && (!target || session.target === target)) {
         if (this.closeSession(id, null)) killed++;
       }
     }
