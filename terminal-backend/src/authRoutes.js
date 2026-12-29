@@ -233,8 +233,9 @@ function createAuthRouter({ authStore, ptyManager, workspacesRootProvider }) {
     const pCheck = validatePassword(newPassword);
     if (!pCheck.ok) return res.status(400).json({ error: pCheck.error });
 
+    let provisionedIdentity;
     try {
-      const provisionedIdentity = provisionLinuxUser(req.authUser.username, workspacesRootProvider(), req.authUser.shell, {
+      provisionedIdentity = provisionLinuxUser(req.authUser.username, workspacesRootProvider(), req.authUser.shell, {
         password: newPassword,
         sudo: req.authUser.role === 'admin',
       });
