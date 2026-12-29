@@ -29,7 +29,7 @@ class PtyManager {
    * When osProvisioned uid/gid exist and host runs privileged spawner, node-pty drops
    * child process privileges to that exact individual Linux user account.
    */
-  createSession({ authUser, authSessionId, cols = 80, rows = 24, onData, onExit }) {
+  createSession({ authUser, authSessionId, cols = 80, rows = 24, onData, onExit, target = 'host', sshConfig = null }) {
     if (!authUser || !authUser.id || !authUser.homeDir) {
       throw new Error('Identidade autenticada inválida.');
     }
@@ -43,7 +43,25 @@ class PtyManager {
     const sessionId = crypto.randomUUID();
     const safeCols = clampInt(cols, 20, 240, 80);
     const safeRows = clampInt(rows, 5, 100, 24);
-    const shell = resolveShellPath(authUser.shell || '/bin/bash');
+    if (target !== 'host' && target !== 'qemu') throw new Error('Destino de terminal inválido.');
+    if (target === 'qemu' && (!sshConfig || sshConfig.host !== '127.0.0.1' || !Number.isInteger(sshConfig.port) || sshConfig.port < 1 || sshConfig.port > 65535 || typeof sshConfig.privateKey !== 'string')) {
+      throw new Error('Configuração SSH da VM inválida.');
+    }
+    const shell = target === 'qemu' ? 'ssh' : resolveShellPath(authUser.shell || '/bin/bash');
+    const commandArgs = target === 'qemu' ? [
+      '-tt', '-e', 'none',
+      '-i', sshConfig.privateKey,
+      '-p', String(sshConfig.port),
+      '-o', 'BatchMode=yes',
+      '-o', 'IdentitiesOnly=yes',
+      '-o', 'StrictHostKeyChecking=no',
+      '-o', 'UserKnownHostsFile=/dev/null',
+      '-o', 'PermitLocalCommand=no',
+      '-o', 'ConnectTimeout=10',
+      '-o', 'ServerAliveInterval=20',
+      '-o', 'ServerAliveCountMax=3',
+      'ubuntu@127.0.0.1'
+    ] : ['-l'];
 
     // Clean environment with zero backend secrets leaked
     const cleanEnv = {
@@ -68,15 +86,15 @@ class PtyManager {
 
     // Drop privileges to the exact individual Linux OS UID/GID when provisioned
     const runningAsRoot = typeof process.getuid === 'function' && process.getuid() === 0;
-    if (runningAsRoot && (typeof authUser.uid !== 'number' || typeof authUser.gid !== 'number')) {
+    if (target === 'host' && runningAsRoot && (typeof authUser.uid !== 'number' || typeof authUser.gid !== 'number')) {
       throw new Error('Conta Linux ainda não está provisionada com UID/GID próprios. Entre novamente na conta.');
     }
-    if (runningAsRoot && typeof authUser.uid === 'number' && typeof authUser.gid === 'number') {
+    if (target === 'host' && runningAsRoot && typeof authUser.uid === 'number' && typeof authUser.gid === 'number') {
       spawnOpts.uid = authUser.uid;
       spawnOpts.gid = authUser.gid;
     }
 
-    const ptyProcess = pty.spawn(shell, ['-l'], spawnOpts);
+    const ptyProcess = pty.spawn(shell, commandArgs, spawnOpts);
 
     const session = {
       id: sessionId,
