@@ -34,7 +34,7 @@ test('validators enforce username, email, and password constraints', () => {
   assert.equal(validateEmail('invalido').ok, false);
   assert.equal(validatePassword('1234567').ok, false);
   assert.equal(validatePassword('12345678').ok, true);
-  assert.equal(validatePassword('senha\\nquebrada').ok, false);
+  assert.equal(validatePassword('senha\nquebrada').ok, false);
 });
 
 test('multi-user AuthStore isolates accounts, enforces token hashes, and revokes sessions', () => {
