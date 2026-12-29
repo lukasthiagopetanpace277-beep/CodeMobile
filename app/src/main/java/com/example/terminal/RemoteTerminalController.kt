@@ -1,6 +1,8 @@
 package com.example.terminal
 
 import android.content.Context
+import android.app.ActivityManager
+import android.os.StatFs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -34,6 +36,11 @@ class RemoteTerminalController(
     private val onShowStatus: (String) -> Unit
 ) {
     private val configStore = TerminalConfigStore(context)
+    private val lowRamDevice = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+    private fun isConstrainedDevice(): Boolean = lowRamDevice || runCatching {
+        StatFs(context.filesDir.absolutePath).availableBytes < 256L * 1024L * 1024L
+    }.getOrDefault(false)
+    private val outputLimitChars: Int get() = if (isConstrainedDevice()) 24_000 else 48_000
     private val wsApi = RemoteWorkspaceApi()
     private val sessionCounter = AtomicInteger(1)
     private var reconnectAttempt = 0
@@ -294,10 +301,11 @@ class RemoteTerminalController(
         scope.launch {
             val listRes = wsApi.listFiles(st.config)
             listRes.onSuccess { entries ->
-                val files = entries.filter { !it.isDirectory }.take(60)
+                val constrained = isConstrainedDevice()
+                val files = entries.filter { !it.isDirectory }.take(if (constrained) 20 else 60)
                 val pulled = mutableListOf<Pair<String, String>>()
                 for (entry in files) {
-                    if (entry.sizeBytes <= 512 * 1024) {
+                    if (entry.sizeBytes <= if (constrained) 128 * 1024 else 512 * 1024) {
                         wsApi.readFile(st.config, entry.path).onSuccess { content ->
                             pulled.add(entry.path to content)
                         }
@@ -391,7 +399,7 @@ class RemoteTerminalController(
                         sessions = st.sessions.map { s ->
                             if (s.remoteSessionId == event.sessionId) {
                                 val next = (s.rawOutput + event.data).let { buf ->
-                                    if (buf.length > 48_000) buf.takeLast(48_000) else buf
+                                    if (buf.length > outputLimitChars) buf.takeLast(outputLimitChars) else buf
                                 }
                                 s.copy(rawOutput = next)
                             } else s
