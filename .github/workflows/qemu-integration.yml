@@ -1,0 +1,81 @@
+name: QEMU Ubuntu boot and SSH integration
+
+on:
+  pull_request:
+    paths:
+      - "terminal-backend/src/qemuManager.js"
+      - "terminal-backend/scripts/provision-ubuntu-image.sh"
+      - "terminal-backend/test/**"
+      - ".github/workflows/qemu-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qemu-ubuntu-ssh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install QEMU, cloud-init image tools and SSH client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+      - name: Download and verify official Ubuntu 26.04 cloud image
+        working-directory: /tmp
+        run: |
+          set -euo pipefail
+          image="ubuntu-26.04-server-cloudimg-amd64.img"
+          base="https://cloud-images.ubuntu.com/releases/releases/26.04/release"
+          curl --fail --location --retry 3 "$base/SHA256SUMS" -o SHA256SUMS
+          curl --fail --location --retry 3 "$base/$image" -o "$image"
+          sha256sum --check --ignore-missing SHA256SUMS | grep -F "$image: OK"
+          qemu-img info "$image"
+          echo "QEMU_BASE_IMAGE=/tmp/$image" >> "$GITHUB_ENV"
+      - name: Boot Ubuntu and prove SSH works through QemuManager
+        working-directory: terminal-backend
+        env:
+          QEMU_ENABLED: "true"
+          QEMU_DATA_DIR: /tmp/codemobile-qemu-integration
+          QEMU_MEMORY_MB: "512"
+          QEMU_MAX_VMS: "1"
+        run: |
+          node <<'NODE'
+          const { QemuManager } = require('./src/qemuManager');
+          const { execFileSync } = require('node:child_process');
+          const manager = new QemuManager({
+            enabled: true,
+            root: process.env.QEMU_DATA_DIR,
+            baseImage: process.env.QEMU_BASE_IMAGE,
+            memoryMb: 512,
+            maxVms: 1
+          });
+          (async () => {
+            try {
+              const state = await manager.start('github-actions-qemu-smoke-test');
+              if (state.state !== 'running') throw new Error('VM did not reach running state');
+              const ssh = manager.sshConfig('github-actions-qemu-smoke-test');
+              const args = [
+                '-F', '/dev/null', '-i', ssh.privateKey, '-p', String(ssh.port),
+                '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
+                '-o', 'UserKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=5',
+                'ubuntu@127.0.0.1', 'bash -lc "grep PRETTY_NAME /etc/os-release && touch ~/codemobile-ssh-ok && test -f ~/codemobile-ssh-ok"'
+              ];
+              const output = execFileSync('ssh', args, { encoding: 'utf8', timeout: 20000 });
+              if (!output.includes('Ubuntu')) throw new Error('SSH guest did not identify itself as Ubuntu');
+              console.log(output.trim());
+              console.log('PASS: QEMU guest booted and authenticated SSH command completed.');
+            } finally {
+              await manager.stop('github-actions-qemu-smoke-test').catch(err => {
+                console.error('VM cleanup:', err.message);
+              });
+            }
+          })().catch(err => {
+            console.error(err);
+            process.exitCode = 1;
+          });
+          NODE

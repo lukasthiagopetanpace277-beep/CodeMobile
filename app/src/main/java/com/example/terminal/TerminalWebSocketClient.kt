@@ -66,13 +66,16 @@ class TerminalWebSocketClient(
         return true
     }
 
-    fun sendCreateSession(cols: Int, rows: Int): Boolean {
+    fun sendCreateSession(cols: Int, rows: Int, target: String = "host"): Boolean {
         val payload = JSONObject()
             .put("type", "create_session")
             .put("cols", cols)
             .put("rows", rows)
+            .put("target", if (target == "qemu") "qemu" else "host")
         return sendRaw(payload)
     }
+
+    fun sendStopQemu(): Boolean = sendRaw(JSONObject().put("type", "stop_qemu"))
 
     fun sendReconnect(sessionId: String): Boolean {
         val payload = JSONObject()

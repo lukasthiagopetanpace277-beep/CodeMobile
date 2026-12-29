@@ -78,6 +78,8 @@ fun IdeBottomPanel(
     onJumpToDiagnostic: (Diagnostic) -> Unit,
     onDragResize: (Float) -> Unit,
     onSetTerminalMode: (TerminalMode) -> Unit,
+    onSetQemuMode: (Boolean) -> Unit,
+    onStopQemu: () -> Unit,
     onConnectRemote: () -> Unit,
     onDisconnectRemote: () -> Unit,
     onOpenRemoteConfig: () -> Unit,
@@ -222,6 +224,30 @@ fun IdeBottomPanel(
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                 fontFamily = InterFontFamily
                             )
+                        }
+                    }
+                    if (remoteTerminalState.mode == TerminalMode.REMOTE_LINUX) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (remoteTerminalState.useQemuGuest) p.accentContainer else p.inputBg)
+                                .clickable { onSetQemuMode(!remoteTerminalState.useQemuGuest) }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (remoteTerminalState.useQemuGuest) "Ubuntu VM ativa" else "Ubuntu VM",
+                                color = if (remoteTerminalState.useQemuGuest) p.accent else p.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = InterFontFamily
+                            )
+                        }
+                        Box(
+                            modifier = Modifier.clickable(onClick = onStopQemu).padding(horizontal = 8.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Desligar VM", color = p.textSecondary, fontSize = 10.sp, fontFamily = InterFontFamily)
                         }
                     }
                 }

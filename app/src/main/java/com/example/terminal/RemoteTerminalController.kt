@@ -1,6 +1,8 @@
 package com.example.terminal
 
 import android.content.Context
+import android.app.ActivityManager
+import android.os.StatFs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -14,6 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 data class RemoteTerminalUiState(
     val mode: TerminalMode = TerminalMode.REMOTE_LINUX,
+    val useQemuGuest: Boolean = false,
     val config: RemoteTerminalConfig = RemoteTerminalConfig(),
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val connectionError: String? = null,
@@ -32,7 +35,13 @@ class RemoteTerminalController(
     private val onRemoteFilesPulled: suspend (List<Pair<String, String>>) -> Unit,
     private val onShowStatus: (String) -> Unit
 ) {
-    private val configStore = TerminalConfigStore(context)
+    private val appContext = context.applicationContext
+    private val configStore = TerminalConfigStore(appContext)
+    private val lowRamDevice = (appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+    private fun isConstrainedDevice(): Boolean = lowRamDevice || runCatching {
+        StatFs(appContext.filesDir.absolutePath).availableBytes < 256L * 1024L * 1024L
+    }.getOrDefault(false)
+    private val outputLimitChars: Int get() = if (isConstrainedDevice()) 24_000 else 48_000
     private val wsApi = RemoteWorkspaceApi()
     private val sessionCounter = AtomicInteger(1)
     private var reconnectAttempt = 0
@@ -44,6 +53,19 @@ class RemoteTerminalController(
 
     private val wsClient = TerminalWebSocketClient { event ->
         scope.launch { handleWsEvent(event) }
+    }
+
+    fun setQemuMode(enabled: Boolean) {
+        _state.update { it.copy(useQemuGuest = enabled) }
+    }
+
+    fun stopQemu() {
+        if (!wsClient.sendStopQemu()) {
+            onLog("[Ubuntu VM] Conecte o terminal antes de solicitar o desligamento.", true)
+            return
+        }
+        _state.update { it.copy(sessions = emptyList(), activeSessionId = null, useQemuGuest = false) }
+        onLog("[Ubuntu VM] Solicitação para desligar a VM enviada.", false)
     }
 
     fun setMode(mode: TerminalMode) {
@@ -202,14 +224,15 @@ class RemoteTerminalController(
         }
         val localId = UUID.randomUUID().toString()
         val num = sessionCounter.getAndIncrement()
-        val newSession = RemoteTerminalSession(localId = localId, title = "bash $num")
+        val guest = st.useQemuGuest
+        val newSession = RemoteTerminalSession(localId = localId, title = if (guest) "Ubuntu VM $num" else "bash $num")
         _state.update {
             it.copy(
                 sessions = it.sessions + newSession,
                 activeSessionId = localId
             )
         }
-        wsClient.sendCreateSession(80, 24)
+        wsClient.sendCreateSession(80, 24, if (guest) "qemu" else "host")
     }
 
     fun selectSession(localId: String) {
@@ -282,10 +305,11 @@ class RemoteTerminalController(
         scope.launch {
             val listRes = wsApi.listFiles(st.config)
             listRes.onSuccess { entries ->
-                val files = entries.filter { !it.isDirectory }.take(60)
+                val constrained = isConstrainedDevice()
+                val files = entries.filter { !it.isDirectory }.take(if (constrained) 20 else 60)
                 val pulled = mutableListOf<Pair<String, String>>()
                 for (entry in files) {
-                    if (entry.sizeBytes <= 512 * 1024) {
+                    if (entry.sizeBytes <= if (constrained) 128 * 1024 else 512 * 1024) {
                         wsApi.readFile(st.config, entry.path).onSuccess { content ->
                             pulled.add(entry.path to content)
                         }
@@ -328,6 +352,7 @@ class RemoteTerminalController(
 
             is TerminalWsEvent.SessionStateChanged -> {
                 when (event.state) {
+                    "qemu_stopped" -> onLog("[Ubuntu VM] VM desligada.", false)
                     "ready" -> {
                         val sid = event.sessionId ?: return
                         _state.update { st ->
@@ -351,7 +376,7 @@ class RemoteTerminalController(
                     }
                     "not_found" -> {
                         if (event.sessionId != null) {
-                            wsClient.sendCreateSession(80, 24)
+                            wsClient.sendCreateSession(80, 24, if (_state.value.useQemuGuest) "qemu" else "host")
                         }
                     }
                     "exited" -> {
@@ -379,7 +404,7 @@ class RemoteTerminalController(
                         sessions = st.sessions.map { s ->
                             if (s.remoteSessionId == event.sessionId) {
                                 val next = (s.rawOutput + event.data).let { buf ->
-                                    if (buf.length > 48_000) buf.takeLast(48_000) else buf
+                                    if (buf.length > outputLimitChars) buf.takeLast(outputLimitChars) else buf
                                 }
                                 s.copy(rawOutput = next)
                             } else s

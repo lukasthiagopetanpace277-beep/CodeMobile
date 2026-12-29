@@ -11,6 +11,7 @@ const { createAuthRouter } = require('./authRoutes');
 const { provisionLinuxUser } = require('./linuxUsers');
 const { createFsRouter } = require('./fsRoutes');
 const { PtyManager } = require('./ptyManager');
+const { QemuManager } = require('./qemuManager');
 
 function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
   const MAX_WS_MESSAGE_BYTES = Number(process.env.MAX_WS_MESSAGE_BYTES || 65536);
@@ -38,6 +39,7 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
   }
 
   const ptyManager = new PtyManager();
+  const qemuManager = new QemuManager();
   const { router: authRouter, requireSession } = createAuthRouter({
     authStore,
     ptyManager,
@@ -75,6 +77,7 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
       uptimeSec: Math.round(process.uptime()),
       activeSessions: ptyManager.sessions.size,
       usersCount: authStore.countUsers(),
+      qemu: { enabled: qemuManager.enabled },
     });
   });
 
@@ -84,6 +87,21 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
 
   // Authenticated user-scoped filesystem routes (uses req.authUser.homeDir)
   app.use('/api/fs', requireSession, createFsRouter());
+
+  // QEMU lifecycle is authenticated and isolated by server-derived account ID.
+  app.get('/api/qemu', requireSession, (req, res) => {
+    res.json(qemuManager.status(req.authUser.id));
+  });
+  app.post('/api/qemu/start', requireSession, async (req, res) => {
+    try { res.status(202).json(await qemuManager.start(req.authUser.id)); }
+    catch (err) { res.status(503).json({ error: err.message || 'Não foi possível iniciar a VM.' }); }
+  });
+  app.post('/api/qemu/stop', requireSession, async (req, res) => {
+    try {
+      ptyManager.closeSessionsByUser(req.authUser.id, 'qemu');
+      res.json(await qemuManager.stop(req.authUser.id));
+    } catch (err) { res.status(500).json({ error: err.message || 'Não foi possível parar a VM.' }); }
+  });
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({
@@ -152,7 +170,7 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
       message: `Autenticado como ${authUser.username} (Linux: ${authUser.linuxUsername}).`,
     });
 
-    ws.on('message', (raw) => {
+    ws.on('message', async (raw) => {
       // Re-check session validity on every incoming message
       const liveSession = authStore.findSessionByTokenHash(authSession.tokenHash);
       const liveUser = authStore.findUserById(authUser.id);
@@ -182,10 +200,18 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
 
         case 'create_session': {
           try {
-            // Identity is ALWAYS derived from server-authenticated liveUser (never from msg!)
+            // Identity and VM ownership always come from the authenticated session.
+            const target = msg.target === 'qemu' ? 'qemu' : 'host';
+            let sshConfig = null;
+            if (target === 'qemu') {
+              await qemuManager.start(liveUser.id);
+              sshConfig = qemuManager.sshConfig(liveUser.id);
+            }
             const session = ptyManager.createSession({
               authUser: liveUser,
               authSessionId: liveSession.id,
+              target,
+              sshConfig,
               cols: msg.cols || 80,
               rows: msg.rows || 24,
               onData: null,
@@ -273,6 +299,17 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
           break;
         }
 
+        case 'stop_qemu': {
+          try {
+            ptyManager.closeSessionsByUser(liveUser.id, 'qemu');
+            const stopped = await qemuManager.stop(liveUser.id);
+            sendJson(ws, { type: 'session_state', state: 'qemu_stopped', ...stopped });
+          } catch (err) {
+            sendJson(ws, { type: 'error', message: err.message || 'Não foi possível desligar a VM.' });
+          }
+          break;
+        }
+
         case 'close_session': {
           const { sessionId } = msg;
           const listener = attachedListeners.get(sessionId);
@@ -324,6 +361,7 @@ if (require.main === module) {
   const shutdown = () => {
     clearInterval(instance.heartbeat);
     instance.ptyManager.shutdownAll();
+    instance.qemuManager.shutdownAll();
     instance.wss.close();
     instance.server.close(() => process.exit(0));
   };

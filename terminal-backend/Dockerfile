@@ -17,6 +17,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     nodejs \
     npm \
     openssh-server \
+    openssh-client \
+    qemu-system-x86 \
+    qemu-utils \
+    cloud-image-utils \
     python3 \
     python3-pip \
     python3-venv \
@@ -40,7 +44,8 @@ RUN npm install --omit=dev && npm rebuild node-pty
 
 COPY src ./src
 COPY start.sh /usr/local/bin/codemobile-start
-RUN chmod 0755 /usr/local/bin/codemobile-start \
+COPY scripts/provision-ubuntu-image.sh /usr/local/bin/codemobile-provision-ubuntu-image
+RUN chmod 0755 /usr/local/bin/codemobile-start /usr/local/bin/codemobile-provision-ubuntu-image \
     && mkdir -p /data/workspaces/.auth /data/workspaces/homes /run/sshd \
     && chmod 700 /data/workspaces/.auth \
     && chmod 711 /data/workspaces/homes \
