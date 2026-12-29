@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   build-release:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -60,32 +60,31 @@ jobs:
           echo "Installed SDK packages:"
           "$SDKMANAGER" --list_installed | grep -E "platforms;android-37|build-tools;37" || true
 
-      - name: Generate and validate temporary Android release signing key
+      - name: Load persistent Android release signing key
         shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing GitHub Actions secret: $name. Configure a persistent release keystore before building."
+              exit 1
+            fi
+          done
           KEYSTORE="$RUNNER_TEMP/codemobile-release.jks"
-          # Use JKS explicitly and the same password for the store and private key.
-          # This avoids PKCS12 key-password incompatibilities in Android Gradle Plugin.
-          SIGNING_PASSWORD="$(openssl rand -hex 32)"
-          keytool -genkeypair -v \
-            -storetype JKS \
-            -keystore "$KEYSTORE" \
-            -storepass "$SIGNING_PASSWORD" \
-            -keypass "$SIGNING_PASSWORD" \
-            -alias upload \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=CodeMobile Release,O=CodeMobile,C=BR"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
           test -s "$KEYSTORE"
-          keytool -list -v \
-            -storetype JKS \
-            -keystore "$KEYSTORE" \
-            -storepass "$SIGNING_PASSWORD" \
-            -alias upload
+          keytool -list -v -keystore "$KEYSTORE" \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+            -alias "$ANDROID_KEY_ALIAS"
           {
             echo "KEYSTORE_PATH=$KEYSTORE"
-            echo "STORE_PASSWORD=$SIGNING_PASSWORD"
-            echo "KEY_PASSWORD=$SIGNING_PASSWORD"
+            echo "STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            echo "KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
           } >> "$GITHUB_ENV"
 
       - name: Build signed release APK
