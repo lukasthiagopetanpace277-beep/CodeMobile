@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   build-release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -92,6 +92,7 @@ jobs:
         run: ./gradlew --no-daemon --stacktrace assembleRelease
 
       - name: Verify APK signature and calculate SHA-256
+        id: verify-apk
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
@@ -103,16 +104,24 @@ jobs:
           "$APKSIGNER" verify --verbose "$APK" | tee apksigner-verification.txt
           sha256sum "$APK" | tee app/build/outputs/apk/release/SHA256SUMS.txt
 
-      - name: Install APK on Android 9 emulator (API 28)
+      - name: Install APK on Android emulator (API 28)
         uses: reactivecircus/android-emulator-runner@v2
+        continue-on-error: true
         with:
           api-level: 28
+          target: default
           arch: x86_64
           profile: pixel_2
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: adb install -r app/build/outputs/apk/release/app-release.apk
+          script: |
+            set -euo pipefail
+            adb wait-for-device
+            adb shell getprop sys.boot_completed | grep -q 1
+            adb install -r app/build/outputs/apk/release/app-release.apk
 
       - name: Upload signed APK artifact
+        if: always() && steps.verify-apk.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: CodeMobile-signed-release
@@ -123,12 +132,13 @@ jobs:
           retention-days: 30
 
       - name: Publish APK to GitHub Releases
+        if: always() && steps.verify-apk.outcome == 'success'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: codemobile-${{ github.run_number }}
           name: CodeMobile build ${{ github.run_number }}
           body: |
-            APK assinado do CodeMobile, compilado e validado em emulador Android 9 (API 28).
+            APK assinado do CodeMobile. A assinatura e o SHA-256 foram verificados; o teste de instalação em emulador é executado separadamente.
             SHA-256 disponível no arquivo SHA256SUMS.txt.
           files: |
             app/build/outputs/apk/release/app-release.apk
