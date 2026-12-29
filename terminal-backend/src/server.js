@@ -8,6 +8,7 @@ const { isOriginAllowed, getWorkspacesRoot } = require('./security');
 const { AuthStore } = require('./db');
 const { extractRequestToken, hashSessionToken } = require('./auth');
 const { createAuthRouter } = require('./authRoutes');
+const { provisionLinuxUser } = require('./linuxUsers');
 const { createFsRouter } = require('./fsRoutes');
 const { PtyManager } = require('./ptyManager');
 
@@ -15,6 +16,26 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
   const MAX_WS_MESSAGE_BYTES = Number(process.env.MAX_WS_MESSAGE_BYTES || 65536);
 
   const authStore = new AuthStore(workspacesRootProvider());
+
+  // /etc/passwd and /etc/shadow belong to the disposable container layer.
+  // Recreate OS users at boot from persistent account records and password hashes.
+  if (process.env.ALLOW_OS_USER_PROVISION !== 'false' && typeof process.getuid === 'function' && process.getuid() === 0) {
+    for (const savedUser of authStore.listUsers()) {
+      const identity = provisionLinuxUser(savedUser.username, workspacesRootProvider(), savedUser.shell, {
+        passwordHash: savedUser.linuxPasswordHash || null,
+        sudo: savedUser.role === 'admin',
+      });
+      authStore.updateUser(savedUser.id, {
+        linuxUsername: identity.linuxUsername,
+        homeDir: identity.homeDir,
+        shell: identity.shell,
+        uid: identity.uid,
+        gid: identity.gid,
+        osProvisioned: identity.osProvisioned,
+      });
+    }
+  }
+
   const ptyManager = new PtyManager();
   const { router: authRouter, requireSession } = createAuthRouter({
     authStore,
