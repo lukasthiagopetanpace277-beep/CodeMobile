@@ -68,6 +68,9 @@ class PtyManager {
 
     // Drop privileges to the exact individual Linux OS UID/GID when provisioned
     const runningAsRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+    if (runningAsRoot && (typeof authUser.uid !== 'number' || typeof authUser.gid !== 'number')) {
+      throw new Error('Conta Linux ainda não está provisionada com UID/GID próprios. Entre novamente na conta.');
+    }
     if (runningAsRoot && typeof authUser.uid === 'number' && typeof authUser.gid === 'number') {
       spawnOpts.uid = authUser.uid;
       spawnOpts.gid = authUser.gid;
