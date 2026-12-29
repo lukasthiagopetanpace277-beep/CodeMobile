@@ -16,7 +16,7 @@ const {
   validateEmail,
   validatePassword,
 } = require('./auth');
-const { provisionLinuxUser, resolveShellPath } = require('./linuxUsers');
+const { provisionLinuxUser, resolveShellPath, setLinuxSudoAccess } = require('./linuxUsers');
 
 function createAuthMiddleware(authStore) {
   return function requireSession(req, res, next) {
@@ -83,7 +83,8 @@ function createAuthRouter({ authStore, ptyManager, workspacesRootProvider }) {
     const linuxIdentity = provisionLinuxUser(
       uCheck.value,
       workspacesRootProvider(),
-      shell || '/bin/bash'
+      shell || '/bin/bash',
+      { password, sudo: isFirstUser }
     );
 
     const user = authStore.insertUser({
@@ -143,7 +144,7 @@ function createAuthRouter({ authStore, ptyManager, workspacesRootProvider }) {
     }
 
     // Ensure Linux identity/home dir exists on persistent volume after container restarts
-    const linuxIdentity = provisionLinuxUser(user.username, workspacesRootProvider(), user.shell);
+    const linuxIdentity = provisionLinuxUser(user.username, workspacesRootProvider(), user.shell, { password, sudo: user.role === 'admin' });
     const updatedUser = authStore.updateUser(user.id, {
       homeDir: linuxIdentity.homeDir,
       uid: linuxIdentity.uid,
@@ -230,6 +231,14 @@ function createAuthRouter({ authStore, ptyManager, workspacesRootProvider }) {
     const pCheck = validatePassword(newPassword);
     if (!pCheck.ok) return res.status(400).json({ error: pCheck.error });
 
+    try {
+      provisionLinuxUser(req.authUser.username, workspacesRootProvider(), req.authUser.shell, {
+        password: newPassword,
+        sudo: req.authUser.role === 'admin',
+      });
+    } catch (err) {
+      return res.status(500).json({ error: err.message || 'Não foi possível atualizar a senha Linux.' });
+    }
     authStore.updateUser(req.authUser.id, { passwordHash: hashPassword(newPassword) });
     authStore.revokeUserSessions(req.authUser.id, req.authSession.id);
     return res.json({ ok: true });
@@ -263,6 +272,13 @@ function createAuthRouter({ authStore, ptyManager, workspacesRootProvider }) {
       patch.disabled = disabled;
     }
 
+    if (patch.role && patch.role !== target.role) {
+      try {
+        setLinuxSudoAccess(target.linuxUsername, patch.role === 'admin');
+      } catch (err) {
+        return res.status(500).json({ error: err.message || 'Não foi possível atualizar permissões Linux.' });
+      }
+    }
     const updated = authStore.updateUser(target.id, patch);
     if (updated.disabled) {
       authStore.revokeUserSessions(updated.id);
