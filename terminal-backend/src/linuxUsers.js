@@ -60,9 +60,12 @@ function setLinuxSudoAccess(linuxUsername, enabled) {
     throw new Error('Conta Linux ainda não foi provisionada.');
   }
   try {
-    if (enabled) {
+    const groups = execFileSync('id', ['-nG', linuxUsername], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      .trim().split(/\\s+/);
+    const alreadyInSudo = groups.includes('sudo');
+    if (enabled && !alreadyInSudo) {
       execFileSync('usermod', ['-aG', 'sudo', linuxUsername], { stdio: 'ignore' });
-    } else {
+    } else if (!enabled && alreadyInSudo) {
       execFileSync('gpasswd', ['-d', linuxUsername, 'sudo'], { stdio: 'ignore' });
     }
   } catch {
