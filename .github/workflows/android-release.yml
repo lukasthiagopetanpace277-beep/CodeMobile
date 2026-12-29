@@ -60,23 +60,32 @@ jobs:
           echo "Installed SDK packages:"
           "$SDKMANAGER" --list_installed | grep -E "platforms;android-37|build-tools;37" || true
 
-      - name: Generate a temporary Android release signing key
+      - name: Generate and validate temporary Android release signing key
+        shell: bash
         run: |
           set -euo pipefail
           KEYSTORE="$RUNNER_TEMP/codemobile-release.jks"
-          STORE_PASSWORD="$(openssl rand -hex 24)"
-          KEY_PASSWORD="$(openssl rand -hex 24)"
+          # Use JKS explicitly and the same password for the store and private key.
+          # This avoids PKCS12 key-password incompatibilities in Android Gradle Plugin.
+          SIGNING_PASSWORD="$(openssl rand -hex 32)"
           keytool -genkeypair -v \
+            -storetype JKS \
             -keystore "$KEYSTORE" \
-            -storepass "$STORE_PASSWORD" \
-            -keypass "$KEY_PASSWORD" \
+            -storepass "$SIGNING_PASSWORD" \
+            -keypass "$SIGNING_PASSWORD" \
             -alias upload \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=CodeMobile Release,O=CodeMobile,C=BR"
+          test -s "$KEYSTORE"
+          keytool -list -v \
+            -storetype JKS \
+            -keystore "$KEYSTORE" \
+            -storepass "$SIGNING_PASSWORD" \
+            -alias upload
           {
             echo "KEYSTORE_PATH=$KEYSTORE"
-            echo "STORE_PASSWORD=$STORE_PASSWORD"
-            echo "KEY_PASSWORD=$KEY_PASSWORD"
+            echo "STORE_PASSWORD=$SIGNING_PASSWORD"
+            echo "KEY_PASSWORD=$SIGNING_PASSWORD"
           } >> "$GITHUB_ENV"
 
       - name: Build signed release APK
