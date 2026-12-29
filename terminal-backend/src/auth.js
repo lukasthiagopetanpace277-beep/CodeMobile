@@ -133,6 +133,9 @@ function validatePassword(raw) {
   if (raw.length > 128) {
     return { ok: false, error: 'A senha excede o limite de 128 caracteres.' };
   }
+  if (/[\\r\\n\\0]/.test(raw)) {
+    return { ok: false, error: 'A senha não pode conter quebras de linha ou caracteres nulos.' };
+  }
   return { ok: true };
 }
 
