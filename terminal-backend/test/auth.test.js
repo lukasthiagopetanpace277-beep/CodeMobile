@@ -121,14 +121,14 @@ test('Linux account accepts the CodeMobile password with sudo and restores from 
   const runSudoCheck = (expectedPassword) => execFileSync(
     'runuser',
     ['-u', linuxUsername, '--', 'sudo', '-S', '-k', '-p', '', 'id', '-u'],
-    { input: `${expectedPassword}\\n`, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }
+    { input: `${expectedPassword}\n`, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }
   ).trim();
 
   try {
     process.env.ALLOW_OS_USER_PROVISION = 'true';
     const first = provisionLinuxUser(username, tmpRoot, '/bin/bash', { password, sudo: true });
     assert.ok(first.uid !== null && first.gid !== null);
-    assert.match(first.linuxPasswordHash, /^\\$(?:y|6)\\$/);
+    assert.match(first.linuxPasswordHash, /^\$(?:y|6)\$/);
     assert.equal(runSudoCheck(password), '0');
     assert.throws(() => runSudoCheck('DefinitelyWrongPassword!'));
 
