@@ -1,228 +1,383 @@
 'use strict';
 
-const crypto = require('crypto');
-const pty = require('node-pty');
-const { resolveShellPath } = require('./linuxUsers');
+require('dotenv').config();
+const http = require('http');
+const express = require('express');
+const { WebSocketServer } = require('ws');
+const { isOriginAllowed, getWorkspacesRoot } = require('./security');
+const { AuthStore } = require('./db');
+const { extractRequestToken, hashSessionToken } = require('./auth');
+const { createAuthRouter } = require('./authRoutes');
+const { provisionLinuxUser } = require('./linuxUsers');
+const { createFsRouter } = require('./fsRoutes');
+const { PtyManager } = require('./ptyManager');
+const { QemuManager } = require('./qemuManager');
 
-const MAX_SESSIONS_PER_USER = Number(process.env.MAX_SESSIONS_PER_USER || 4);
-const MAX_TOTAL_SESSIONS = Number(process.env.MAX_TOTAL_SESSIONS || 32);
-const SESSION_IDLE_TIMEOUT_MS = Number(process.env.SESSION_IDLE_TIMEOUT_MS || 30 * 60 * 1000);
-const SCROLLBACK_LIMIT_CHARS = 32 * 1024;
+function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
+  const MAX_WS_MESSAGE_BYTES = Number(process.env.MAX_WS_MESSAGE_BYTES || 65536);
 
-class PtyManager {
-  constructor() {
-    this.sessions = new Map();
-    this.reaper = setInterval(() => this.cleanupIdleSessions(), 60 * 1000);
-    if (typeof this.reaper.unref === 'function') this.reaper.unref();
+  const authStore = new AuthStore(workspacesRootProvider());
+
+  // /etc/passwd and /etc/shadow belong to the disposable container layer.
+  // Recreate OS users at boot from persistent account records and password hashes.
+  if (process.env.ALLOW_OS_USER_PROVISION !== 'false' && typeof process.getuid === 'function' && process.getuid() === 0) {
+    for (const savedUser of authStore.listUsers()) {
+      if (!savedUser.linuxPasswordHash) authStore.revokeUserSessions(savedUser.id);
+      const identity = provisionLinuxUser(savedUser.username, workspacesRootProvider(), savedUser.shell, {
+        passwordHash: savedUser.linuxPasswordHash || null,
+        sudo: savedUser.role === 'admin',
+      });
+      authStore.updateUser(savedUser.id, {
+        linuxUsername: identity.linuxUsername,
+        homeDir: identity.homeDir,
+        shell: identity.shell,
+        uid: identity.uid,
+        gid: identity.gid,
+        osProvisioned: identity.osProvisioned,
+      });
+    }
   }
 
-  countUserSessions(userId) {
-    let count = 0;
-    for (const s of this.sessions.values()) {
-      if (s.userId === userId) count++;
+  const ptyManager = new PtyManager();
+  const qemuManager = new QemuManager();
+  const { router: authRouter, requireSession } = createAuthRouter({
+    authStore,
+    ptyManager,
+    workspacesRootProvider,
+  });
+
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '4mb' }));
+
+  // Strict CORS (never wildcard * on authenticated routes)
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      if (!isOriginAllowed(origin)) {
+        return res.status(403).json({ error: 'Origem não autorizada.' });
+      }
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     }
-    return count;
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+    return next();
+  });
+
+  // Public health check for Railway
+  app.get('/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      service: 'codemobile-terminal-backend',
+      authMode: 'multi-user-sessions',
+      needsSetup: authStore.countUsers() === 0,
+      uptimeSec: Math.round(process.uptime()),
+      activeSessions: ptyManager.sessions.size,
+      usersCount: authStore.countUsers(),
+      qemu: { enabled: qemuManager.enabled },
+    });
+  });
+
+  // Auth & admin account routes
+  app.use('/api/auth', authRouter);
+  app.use('/api', authRouter);
+
+  // Authenticated user-scoped filesystem routes (uses req.authUser.homeDir)
+  app.use('/api/fs', requireSession, createFsRouter());
+
+  // QEMU lifecycle is authenticated and isolated by server-derived account ID.
+  app.get('/api/qemu', requireSession, (req, res) => {
+    res.json(qemuManager.status(req.authUser.id));
+  });
+  app.post('/api/qemu/start', requireSession, async (req, res) => {
+    try { res.status(202).json(await qemuManager.start(req.authUser.id)); }
+    catch (err) { res.status(503).json({ error: err.message || 'Não foi possível iniciar a VM.' }); }
+  });
+  app.post('/api/qemu/stop', requireSession, async (req, res) => {
+    try {
+      ptyManager.closeSessionsByUser(req.authUser.id);
+      res.json(await qemuManager.stop(req.authUser.id));
+    } catch (err) { res.status(500).json({ error: err.message || 'Não foi possível parar a VM.' }); }
+  });
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_WS_MESSAGE_BYTES,
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    if (parsedUrl.pathname !== '/ws/terminal') {
+      socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    const origin = req.headers.origin;
+    if (origin && !isOriginAllowed(origin)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    const token = extractRequestToken(req);
+    if (!token) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const session = authStore.findSessionByTokenHash(hashSessionToken(token));
+    if (!session) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const user = authStore.findUserById(session.userId);
+    if (!user || user.disabled) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req, user, session);
+    });
+  });
+
+  function sendJson(ws, payload) {
+    if (ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
   }
 
-  /**
-   * Spawns a real Linux PTY strictly bound to the server-authenticated user identity.
-   * When osProvisioned uid/gid exist and host runs privileged spawner, node-pty drops
-   * child process privileges to that exact individual Linux user account.
-   */
-  createSession({ authUser, authSessionId, cols = 80, rows = 24, onData, onExit }) {
-    if (!authUser || !authUser.id || !authUser.homeDir) {
-      throw new Error('Identidade autenticada inválida.');
-    }
-    if (this.sessions.size >= MAX_TOTAL_SESSIONS) {
-      throw new Error('Limite global de sessões simultâneas atingido.');
-    }
-    if (this.countUserSessions(authUser.id) >= MAX_SESSIONS_PER_USER) {
-      throw new Error(`Limite de ${MAX_SESSIONS_PER_USER} sessões por usuário atingido.`);
-    }
+  wss.on('connection', (ws, _req, authUser, authSession) => {
+    const attachedListeners = new Map(); // sessionId -> listener
 
-    const sessionId = crypto.randomUUID();
-    const safeCols = clampInt(cols, 20, 240, 80);
-    const safeRows = clampInt(rows, 5, 100, 24);
-    const shell = resolveShellPath(authUser.shell || '/bin/bash');
+    ws.isAlive = true;
+    ws.on('pong', () => {
+      ws.isAlive = true;
+    });
 
-    // Clean environment with zero backend secrets leaked
-    const cleanEnv = {
-      HOME: authUser.homeDir,
-      PWD: authUser.homeDir,
-      USER: authUser.linuxUsername,
-      LOGNAME: authUser.linuxUsername,
-      SHELL: shell,
-      TERM: 'xterm-256color',
-      COLORTERM: 'truecolor',
-      LANG: 'C.UTF-8',
-      PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-    };
-
-    const spawnOpts = {
-      name: 'xterm-256color',
-      cols: safeCols,
-      rows: safeRows,
-      cwd: authUser.homeDir,
-      env: cleanEnv,
-    };
-
-    // Drop privileges to the exact individual Linux OS UID/GID when provisioned
-    const runningAsRoot = typeof process.getuid === 'function' && process.getuid() === 0;
-    if (runningAsRoot && (typeof authUser.uid !== 'number' || typeof authUser.gid !== 'number')) {
-      throw new Error('Conta Linux ainda não está provisionada com UID/GID próprios. Entre novamente na conta.');
-    }
-    if (runningAsRoot && typeof authUser.uid === 'number' && typeof authUser.gid === 'number') {
-      spawnOpts.uid = authUser.uid;
-      spawnOpts.gid = authUser.gid;
-    }
-
-    const ptyProcess = pty.spawn(shell, ['-l'], spawnOpts);
-
-    const session = {
-      id: sessionId,
-      userId: authUser.id,
-      authSessionId,
+    sendJson(ws, {
+      type: 'session_state',
+      state: 'connected',
       linuxUsername: authUser.linuxUsername,
-      cwd: authUser.homeDir,
-      shell,
-      pty: ptyProcess,
-      cols: safeCols,
-      rows: safeRows,
-      scrollback: '',
-      listeners: new Set(),
-      createdAt: Date.now(),
-      lastActivity: Date.now(),
-      closed: false,
-    };
+      homeDir: authUser.homeDir,
+      message: `Autenticado como ${authUser.username} (Linux: ${authUser.linuxUsername}).`,
+    });
 
-    if (onData) session.listeners.add({ onData, onExit });
-
-    ptyProcess.onData((chunk) => {
-      session.lastActivity = Date.now();
-      session.scrollback += chunk;
-      if (session.scrollback.length > SCROLLBACK_LIMIT_CHARS) {
-        session.scrollback = session.scrollback.slice(-SCROLLBACK_LIMIT_CHARS);
+    ws.on('message', async (raw) => {
+      // Re-check session validity on every incoming message
+      const liveSession = authStore.findSessionByTokenHash(authSession.tokenHash);
+      const liveUser = authStore.findUserById(authUser.id);
+      if (!liveSession || !liveUser || liveUser.disabled) {
+        sendJson(ws, { type: 'error', message: 'Sessão encerrada ou expirada.' });
+        ws.close(4001, 'Session revoked');
+        return;
       }
-      for (const listener of session.listeners) {
-        try {
-          listener.onData(chunk);
-        } catch {
-          // Detached listener
+
+      let msg;
+      try {
+        msg = JSON.parse(raw.toString('utf8'));
+      } catch {
+        sendJson(ws, { type: 'error', message: 'Mensagem JSON inválida.' });
+        return;
+      }
+      if (!msg || typeof msg.type !== 'string') {
+        sendJson(ws, { type: 'error', message: 'Campo type obrigatório.' });
+        return;
+      }
+
+      switch (msg.type) {
+        case 'ping': {
+          sendJson(ws, { type: 'pong', ts: Date.now() });
+          break;
         }
+
+        case 'create_session': {
+          try {
+            // Identity and VM ownership always come from the authenticated session.
+            const target = msg.target === 'qemu' ? 'qemu' : 'host';
+            let sshConfig = null;
+            if (target === 'qemu') {
+              await qemuManager.start(liveUser.id);
+              sshConfig = qemuManager.sshConfig(liveUser.id);
+            }
+            const session = ptyManager.createSession({
+              authUser: liveUser,
+              authSessionId: liveSession.id,
+              target,
+              sshConfig,
+              cols: msg.cols || 80,
+              rows: msg.rows || 24,
+              onData: null,
+              onExit: null,
+            });
+            const listener = {
+              onData: (data) => sendJson(ws, { type: 'output', sessionId: session.id, data }),
+              onExit: (exitCode, signal) => {
+                attachedListeners.delete(session.id);
+                sendJson(ws, {
+                  type: 'session_state',
+                  sessionId: session.id,
+                  state: 'exited',
+                  exitCode,
+                  signal,
+                });
+              },
+            };
+            ptyManager.attachListener(session.id, liveUser.id, listener);
+            attachedListeners.set(session.id, listener);
+            sendJson(ws, {
+              type: 'session_state',
+              sessionId: session.id,
+              state: 'ready',
+              linuxUsername: liveUser.linuxUsername,
+              homeDir: liveUser.homeDir,
+              shell: session.shell,
+              cols: session.cols,
+              rows: session.rows,
+            });
+          } catch (err) {
+            sendJson(ws, { type: 'error', message: err.message || 'Erro ao iniciar PTY Linux.' });
+          }
+          break;
+        }
+
+        case 'reconnect': {
+          const { sessionId } = msg;
+          if (typeof sessionId !== 'string') {
+            sendJson(ws, { type: 'error', message: 'sessionId inválido.' });
+            return;
+          }
+          const listener = {
+            onData: (data) => sendJson(ws, { type: 'output', sessionId, data }),
+            onExit: (exitCode, signal) => {
+              attachedListeners.delete(sessionId);
+              sendJson(ws, { type: 'session_state', sessionId, state: 'exited', exitCode, signal });
+            },
+          };
+          // Enforces strict userId match so User A can NEVER attach to User B's PTY
+          const session = ptyManager.attachListener(sessionId, liveUser.id, listener);
+          if (!session) {
+            sendJson(ws, { type: 'session_state', sessionId, state: 'not_found' });
+            return;
+          }
+          attachedListeners.set(sessionId, listener);
+          sendJson(ws, {
+            type: 'session_state',
+            sessionId: session.id,
+            state: 'ready',
+            linuxUsername: liveUser.linuxUsername,
+            reconnected: true,
+          });
+          if (session.scrollback) {
+            sendJson(ws, { type: 'output', sessionId: session.id, data: session.scrollback });
+          }
+          break;
+        }
+
+        case 'input': {
+          const { sessionId, data } = msg;
+          if (!attachedListeners.has(sessionId) || typeof data !== 'string') {
+            sendJson(ws, { type: 'error', sessionId, message: 'Sessão inválida para entrada.' });
+            return;
+          }
+          ptyManager.writeInput(sessionId, liveUser.id, data);
+          break;
+        }
+
+        case 'resize': {
+          const { sessionId, cols, rows } = msg;
+          if (attachedListeners.has(sessionId)) {
+            ptyManager.resize(sessionId, liveUser.id, cols, rows);
+          }
+          break;
+        }
+
+        case 'close_session': {
+          const { sessionId } = msg;
+          const listener = attachedListeners.get(sessionId);
+          if (listener) {
+            ptyManager.detachListener(sessionId, listener);
+            ptyManager.closeSession(sessionId, liveUser.id);
+            attachedListeners.delete(sessionId);
+          }
+          sendJson(ws, { type: 'session_state', sessionId, state: 'closed' });
+          break;
+        }
+
+        default:
+          sendJson(ws, { type: 'error', message: `Tipo desconhecido: ${msg.type}` });
       }
     });
 
-    ptyProcess.onExit(({ exitCode, signal }) => {
-      session.closed = true;
-      for (const listener of session.listeners) {
-        try {
-          if (listener.onExit) listener.onExit(exitCode, signal);
-        } catch {
-          // Detached listener
-        }
+    ws.on('close', () => {
+      for (const [sessionId, listener] of attachedListeners.entries()) {
+        ptyManager.detachListener(sessionId, listener);
       }
-      this.sessions.delete(sessionId);
+      attachedListeners.clear();
     });
+  });
 
-    this.sessions.set(sessionId, session);
-    return session;
+  const heartbeat = setInterval(() => {
+    wss.clients.forEach((ws) => {
+      if (!ws.isAlive) return ws.terminate();
+      ws.isAlive = false;
+      ws.ping();
+    });
+  }, 30000);
+  if (typeof heartbeat.unref === 'function') heartbeat.unref();
+
+  return { app, server, wss, authStore, ptyManager, heartbeat };
+}
+
+if (require.main === module) {
+  const PORT = Number(process.env.PORT || 8080);
+  const HOST = process.env.HOST || undefined;
+  let instance;
+  try {
+    instance = createApp();
+  } catch (err) {
+    console.error('[CodeMobile Auth+PTY Backend] Startup error:', err);
+    process.exit(1);
   }
 
-  attachListener(sessionId, userId, listener) {
-    const session = this.sessions.get(sessionId);
-    if (!session || session.closed || session.userId !== userId) {
-      return null;
-    }
-    session.lastActivity = Date.now();
-    session.listeners.add(listener);
-    return session;
-  }
+  const shutdown = () => {
+    clearInterval(instance.heartbeat);
+    instance.ptyManager.shutdownAll();
+    instance.qemuManager.shutdownAll();
+    instance.wss.close();
+    instance.server.close(() => process.exit(0));
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+  process.on('unhandledRejection', (reason) => {
+    console.error('[CodeMobile Auth+PTY Backend] Unhandled rejection:', reason);
+  });
 
-  detachListener(sessionId, listener) {
-    const session = this.sessions.get(sessionId);
-    if (!session) return;
-    session.listeners.delete(listener);
-  }
+  instance.server.on('error', (err) => {
+    console.error('[CodeMobile Auth+PTY Backend] Server listen error:', err);
+    process.exit(1);
+  });
 
-  writeInput(sessionId, userId, data) {
-    const session = this.sessions.get(sessionId);
-    if (!session || session.closed || session.userId !== userId) return false;
-    session.lastActivity = Date.now();
-    session.pty.write(data);
-    return true;
-  }
+  const onListening = () => {
+    const addr = instance.server.address();
+    const bindInfo = typeof addr === 'string' ? addr : `${addr.address}:${addr.port}`;
+    console.log(`[CodeMobile Auth+PTY Backend] Listening on ${bindInfo}`);
+    console.log(`[CodeMobile Auth+PTY Backend] Workspaces root: ${getWorkspacesRoot()}`);
+  };
 
-  resize(sessionId, userId, cols, rows) {
-    const session = this.sessions.get(sessionId);
-    if (!session || session.closed || session.userId !== userId) return false;
-    const safeCols = clampInt(cols, 20, 240, session.cols);
-    const safeRows = clampInt(rows, 5, 100, session.rows);
-    session.cols = safeCols;
-    session.rows = safeRows;
-    session.lastActivity = Date.now();
-    try {
-      session.pty.resize(safeCols, safeRows);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  closeSession(sessionId, userId) {
-    const session = this.sessions.get(sessionId);
-    if (!session) return false;
-    if (userId && session.userId !== userId) return false;
-    session.closed = true;
-    this.sessions.delete(sessionId);
-    try {
-      session.pty.kill();
-    } catch {
-      // Already exited
-    }
-    return true;
-  }
-
-  closeSessionsByAuthSession(authSessionId) {
-    let killed = 0;
-    for (const [id, session] of Array.from(this.sessions.entries())) {
-      if (session.authSessionId === authSessionId) {
-        if (this.closeSession(id, null)) killed++;
-      }
-    }
-    return killed;
-  }
-
-  closeSessionsByUser(userId) {
-    let killed = 0;
-    for (const [id, session] of Array.from(this.sessions.entries())) {
-      if (session.userId === userId) {
-        if (this.closeSession(id, null)) killed++;
-      }
-    }
-    return killed;
-  }
-
-  cleanupIdleSessions() {
-    const now = Date.now();
-    for (const [id, session] of Array.from(this.sessions.entries())) {
-      if (now - session.lastActivity > SESSION_IDLE_TIMEOUT_MS) {
-        this.closeSession(id, null);
-      }
-    }
-  }
-
-  shutdownAll() {
-    clearInterval(this.reaper);
-    for (const id of Array.from(this.sessions.keys())) {
-      this.closeSession(id, null);
-    }
+  if (HOST) {
+    instance.server.listen(PORT, HOST, onListening);
+  } else {
+    // Omitting host enables dual-stack (IPv6 + IPv4) on Linux so Railway's proxy always connects
+    instance.server.listen(PORT, onListening);
   }
 }
 
-function clampInt(val, min, max, fallback) {
-  const num = Number(val);
-  if (!Number.isFinite(num)) return fallback;
-  return Math.max(min, Math.min(max, Math.round(num)));
-}
-
-module.exports = { PtyManager };
+module.exports = { createApp };
