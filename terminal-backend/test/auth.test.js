@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const {
   hashPassword,
@@ -107,4 +108,43 @@ test('deriveLinuxUsername sanitizes input into safe cm_* POSIX identifier', () =
   assert.equal(deriveLinuxUsername('Maria.Silva'), 'cm_maria_silva');
   assert.equal(deriveLinuxUsername('root'), 'cm_root');
   assert.ok(/^cm_[a-z]/.test(deriveLinuxUsername('123user')));
+});
+
+test('Linux account accepts the CodeMobile password with sudo and restores from persisted hash', {
+  skip: process.getuid() !== 0 || process.env.RUN_LINUX_ACCOUNT_TESTS !== 'true',
+}, () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-sudo-test-'));
+  const previousProvision = process.env.ALLOW_OS_USER_PROVISION;
+  const username = 'ci_sudo_test';
+  const password = 'CodeMobile-CI-Password-2026!';
+  const linuxUsername = deriveLinuxUsername(username);
+  const runSudoCheck = (expectedPassword) => execFileSync(
+    'runuser',
+    ['-u', linuxUsername, '--', 'sudo', '-S', '-k', '-p', '', 'id', '-u'],
+    { input: `${expectedPassword}\\n`, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }
+  ).trim();
+
+  try {
+    process.env.ALLOW_OS_USER_PROVISION = 'true';
+    const first = provisionLinuxUser(username, tmpRoot, '/bin/bash', { password, sudo: true });
+    assert.ok(first.uid !== null && first.gid !== null);
+    assert.match(first.linuxPasswordHash, /^\\$(?:y|6)\\$/);
+    assert.equal(runSudoCheck(password), '0');
+    assert.throws(() => runSudoCheck('DefinitelyWrongPassword!'));
+
+    // Simulate a fresh container: the OS account is gone, while its home and
+    // the persisted shadow hash remain available on the Railway volume.
+    execFileSync('userdel', [linuxUsername], { stdio: 'ignore' });
+    const restored = provisionLinuxUser(username, tmpRoot, '/bin/bash', {
+      passwordHash: first.linuxPasswordHash,
+      sudo: true,
+    });
+    assert.ok(restored.uid !== null && restored.gid !== null);
+    assert.equal(runSudoCheck(password), '0');
+  } finally {
+    try { execFileSync('userdel', [linuxUsername], { stdio: 'ignore' }); } catch {}
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    if (previousProvision === undefined) delete process.env.ALLOW_OS_USER_PROVISION;
+    else process.env.ALLOW_OS_USER_PROVISION = previousProvision;
+  }
 });
