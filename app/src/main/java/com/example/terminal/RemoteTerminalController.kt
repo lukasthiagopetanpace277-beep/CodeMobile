@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 data class RemoteTerminalUiState(
     val mode: TerminalMode = TerminalMode.REMOTE_LINUX,
+    val useQemuGuest: Boolean = false,
     val config: RemoteTerminalConfig = RemoteTerminalConfig(),
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val connectionError: String? = null,
@@ -44,6 +45,16 @@ class RemoteTerminalController(
 
     private val wsClient = TerminalWebSocketClient { event ->
         scope.launch { handleWsEvent(event) }
+    }
+
+    fun setQemuMode(enabled: Boolean) {
+        _state.update { it.copy(useQemuGuest = enabled) }
+    }
+
+    fun stopQemu() {
+        wsClient.sendStopQemu()
+        _state.update { it.copy(sessions = emptyList(), activeSessionId = null, useQemuGuest = false) }
+        onLog("[Ubuntu VM] Solicitação para desligar a VM enviada.", false)
     }
 
     fun setMode(mode: TerminalMode) {
@@ -202,14 +213,15 @@ class RemoteTerminalController(
         }
         val localId = UUID.randomUUID().toString()
         val num = sessionCounter.getAndIncrement()
-        val newSession = RemoteTerminalSession(localId = localId, title = "bash $num")
+        val guest = st.useQemuGuest
+        val newSession = RemoteTerminalSession(localId = localId, title = if (guest) "Ubuntu VM $num" else "bash $num")
         _state.update {
             it.copy(
                 sessions = it.sessions + newSession,
                 activeSessionId = localId
             )
         }
-        wsClient.sendCreateSession(80, 24)
+        wsClient.sendCreateSession(80, 24, if (guest) "qemu" else "host")
     }
 
     fun selectSession(localId: String) {
@@ -351,7 +363,7 @@ class RemoteTerminalController(
                     }
                     "not_found" -> {
                         if (event.sessionId != null) {
-                            wsClient.sendCreateSession(80, 24)
+                            wsClient.sendCreateSession(80, 24, if (_state.value.useQemuGuest) "qemu" else "host")
                         }
                     }
                     "exited" -> {
