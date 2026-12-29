@@ -31,4 +31,4 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
       - name: Run backend tests
-        run: sudo -E env ALLOW_OS_USER_PROVISION=false RUN_LINUX_ACCOUNT_TESTS=true npm test
+        run: sudo -E env PATH="$PATH" ALLOW_OS_USER_PROVISION=false RUN_LINUX_ACCOUNT_TESTS=true npm test
