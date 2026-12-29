@@ -43,7 +43,12 @@ class QemuManager {
   async start(userId) {
     const key = this._key(userId);
     if (!this.enabled) throw new Error('QEMU está desabilitado neste ambiente.');
-    if (this.vms.has(key) && this.vms.get(key).state === 'running') return this.status(userId);
+    if (this.vms.has(key)) {
+      const current = this.vms.get(key);
+      if (current.state === 'running') return this.status(userId);
+      if (current.state === 'starting') return this.waitForSsh(userId);
+      this.vms.delete(key);
+    }
     if (!fs.existsSync(this.baseImage)) throw new Error('Imagem base Ubuntu ausente. Provisione e valide QEMU_BASE_IMAGE antes de habilitar a VM.');
     await fs.promises.mkdir(this.root, { recursive: true, mode: 0o700 });
     const dir = path.join(this.root, key);
@@ -65,15 +70,9 @@ class QemuManager {
     }
     await fs.promises.writeFile(userData, [
       '#cloud-config',
-      'users:',
-      '  - default',
-      '  - name: ubuntu',
-      '    groups: [adm, sudo]',
-      '    shell: /bin/bash',
-      '    sudo: ALL=(ALL) NOPASSWD:ALL',
-      '    lock_passwd: true',
-      '    ssh_authorized_keys:',
-      '      - ' + JSON.stringify(pub),
+      'users: [default]',
+      'ssh_authorized_keys:',
+      '  - ' + JSON.stringify(pub),
       'ssh_pwauth: false',
       'disable_root: true',
       ''
