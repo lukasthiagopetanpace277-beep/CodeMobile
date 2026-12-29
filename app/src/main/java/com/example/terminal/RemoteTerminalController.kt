@@ -35,10 +35,11 @@ class RemoteTerminalController(
     private val onRemoteFilesPulled: suspend (List<Pair<String, String>>) -> Unit,
     private val onShowStatus: (String) -> Unit
 ) {
-    private val configStore = TerminalConfigStore(context)
-    private val lowRamDevice = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+    private val appContext = context.applicationContext
+    private val configStore = TerminalConfigStore(appContext)
+    private val lowRamDevice = (appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
     private fun isConstrainedDevice(): Boolean = lowRamDevice || runCatching {
-        StatFs(context.filesDir.absolutePath).availableBytes < 256L * 1024L * 1024L
+        StatFs(appContext.filesDir.absolutePath).availableBytes < 256L * 1024L * 1024L
     }.getOrDefault(false)
     private val outputLimitChars: Int get() = if (isConstrainedDevice()) 24_000 else 48_000
     private val wsApi = RemoteWorkspaceApi()
