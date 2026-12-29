@@ -123,8 +123,8 @@ function setLinuxPassword(linuxUsername, password) {
 }
 
 /**
- * Creates an OS identity and persistent home. The caller supplies the current
- * authenticated password only for the duration of this request; it is not saved.
+ * Creates an OS identity and persistent home. The plaintext password is used
+ * only in-memory; only the OS-generated shadow hash is persisted for restart recovery.
  */
 function provisionLinuxUser(appUsername, baseWorkspacesRoot, preferredShell = '/bin/bash', options = {}) {
   const linuxUsername = deriveLinuxUsername(appUsername);
