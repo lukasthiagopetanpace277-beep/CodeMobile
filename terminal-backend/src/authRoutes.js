@@ -100,6 +100,7 @@ function createAuthRouter({ authStore, ptyManager, workspacesRootProvider }) {
       uid: linuxIdentity.uid,
       gid: linuxIdentity.gid,
       osProvisioned: linuxIdentity.osProvisioned,
+      linuxPasswordHash: linuxIdentity.linuxPasswordHash,
       disabled: false,
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -150,6 +151,7 @@ function createAuthRouter({ authStore, ptyManager, workspacesRootProvider }) {
       uid: linuxIdentity.uid,
       gid: linuxIdentity.gid,
       osProvisioned: linuxIdentity.osProvisioned,
+      linuxPasswordHash: linuxIdentity.linuxPasswordHash || user.linuxPasswordHash || null,
     });
 
     const rawToken = generateSessionToken();
@@ -232,14 +234,17 @@ function createAuthRouter({ authStore, ptyManager, workspacesRootProvider }) {
     if (!pCheck.ok) return res.status(400).json({ error: pCheck.error });
 
     try {
-      provisionLinuxUser(req.authUser.username, workspacesRootProvider(), req.authUser.shell, {
+      const provisionedIdentity = provisionLinuxUser(req.authUser.username, workspacesRootProvider(), req.authUser.shell, {
         password: newPassword,
         sudo: req.authUser.role === 'admin',
       });
     } catch (err) {
       return res.status(500).json({ error: err.message || 'Não foi possível atualizar a senha Linux.' });
     }
-    authStore.updateUser(req.authUser.id, { passwordHash: hashPassword(newPassword) });
+    authStore.updateUser(req.authUser.id, {
+      passwordHash: hashPassword(newPassword),
+      linuxPasswordHash: provisionedIdentity.linuxPasswordHash,
+    });
     authStore.revokeUserSessions(req.authUser.id, req.authSession.id);
     return res.json({ ok: true });
   });
@@ -272,7 +277,7 @@ function createAuthRouter({ authStore, ptyManager, workspacesRootProvider }) {
       patch.disabled = disabled;
     }
 
-    if (patch.role && patch.role !== target.role) {
+    if (patch.role && patch.role !== target.role && target.osProvisioned) {
       try {
         setLinuxSudoAccess(target.linuxUsername, patch.role === 'admin');
       } catch (err) {
