@@ -133,7 +133,7 @@ class QemuManager {
     let lastError = null;
     while (Date.now() - started < timeoutMs) {
       const vm = this.vms.get(this._key(userId));
-      if (!vm || vm.child.exitCode !== null) throw new Error('A VM Ubuntu encerrou durante a inicialização.');
+      if (!vm || vm.state === 'failed' || vm.child.exitCode !== null) throw new Error('A VM Ubuntu encerrou durante a inicialização.');
       try {
         await run('ssh', [
           '-i', config.privateKey,
