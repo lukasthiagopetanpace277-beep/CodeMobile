@@ -145,6 +145,10 @@ class RemoteWorkspaceApi {
     }
 
     private fun extractError(body: String): String =
-        runCatching { JSONObject(body).optString("error").ifBlank { body.take(120) } }
-            .getOrDefault(body.take(120))
+        runCatching {
+            val json = JSONObject(body)
+            json.optString("error")
+                .ifBlank { json.optString("message") }
+                .ifBlank { body.take(120) }
+        }.getOrDefault(body.take(120))
 }

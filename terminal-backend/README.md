@@ -92,3 +92,12 @@ Todas exigem sessão autenticada e operam exclusivamente dentro do `$HOME` do us
 cd terminal-backend
 npm test
 ```
+
+## Solução de Problemas: HTTP 502 ("Application failed to respond")
+
+Se o app exibir `HTTP 502` na Railway:
+1. Confirme no painel da Railway se o serviço publicado é o **`terminal-backend`** (Root Directory: `terminal-backend`) e está com status **Active/Online** (não um container Ubuntu vazio sem servidor HTTP).
+2. Em **Variables**, confirme que `PORT` (padrão `8080`) coincide com a **Target Port** configurada em **Networking → Public Networking** do domínio público.
+3. Abra **Deploy Logs** e verifique se aparece:
+   `[CodeMobile Auth+PTY Backend] Listening on ...`
+   e teste no navegador: `https://seu-app.up.railway.app/health`.

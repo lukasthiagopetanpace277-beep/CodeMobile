@@ -14,8 +14,8 @@ class AuthApiException(val statusCode: Int, override val message: String) : Exce
 
 class AuthApiClient {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
@@ -31,7 +31,8 @@ class AuthApiClient {
             client.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) {
-                    throw AuthApiException(res.code, extractError(body, "Servidor indisponível (HTTP ${res.code})."))
+                    val detail = extractError(body, "Servidor indisponível (HTTP ${res.code}).")
+                    throw AuthApiException(res.code, formatHttpError(res.code, detail))
                 }
                 parseBootstrapStatus(JSONObject(body))
             }
@@ -279,9 +280,27 @@ class AuthApiClient {
             ?: throw AuthApiException(0, "URL inválida. Use https://seu-app.up.railway.app (ou http://localhost apenas em dev).")
 
     private fun extractError(body: String, fallback: String): String =
-        runCatching { JSONObject(body).optString("error").ifBlank { fallback } }.getOrDefault(fallback)
+        parseErrorBody(body, fallback)
+
+    private fun formatHttpError(code: Int, detail: String): String = formatStatusError(code, detail)
 
     companion object {
+        fun parseErrorBody(body: String, fallback: String): String =
+            runCatching {
+                val json = JSONObject(body)
+                json.optString("error")
+                    .ifBlank { json.optString("message") }
+                    .ifBlank { fallback }
+            }.getOrDefault(fallback)
+
+        fun formatStatusError(code: Int, detail: String): String = when (code) {
+            502 -> "Servidor não respondeu na Railway (HTTP 502: $detail). Verifique se o backend terminal-backend está ativo e escutando na porta PORT configurada no domínio."
+            503 -> "Serviço temporariamente indisponível (HTTP 503: $detail)."
+            504 -> "Tempo esgotado no servidor (HTTP 504: $detail)."
+            404 -> "Rota /api/auth/bootstrap-status não encontrada (HTTP 404). Confirme se o serviço publicado é o terminal-backend."
+            else -> detail
+        }
+
         fun parseBootstrapStatus(json: JSONObject): BootstrapStatus = BootstrapStatus(
             needsSetup = json.optBoolean("needsSetup", false),
             registrationEnabled = json.optBoolean("registrationEnabled", true)

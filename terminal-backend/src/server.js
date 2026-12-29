@@ -290,7 +290,15 @@ function createApp({ workspacesRootProvider = getWorkspacesRoot } = {}) {
 
 if (require.main === module) {
   const PORT = Number(process.env.PORT || 8080);
-  const instance = createApp();
+  const HOST = process.env.HOST || undefined;
+  let instance;
+  try {
+    instance = createApp();
+  } catch (err) {
+    console.error('[CodeMobile Auth+PTY Backend] Startup error:', err);
+    process.exit(1);
+  }
+
   const shutdown = () => {
     clearInterval(instance.heartbeat);
     instance.ptyManager.shutdownAll();
@@ -299,11 +307,28 @@ if (require.main === module) {
   };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
-
-  instance.server.listen(PORT, '0.0.0.0', () => {
-    console.log(`[CodeMobile Auth+PTY Backend] Listening on 0.0.0.0:${PORT}`);
-    console.log(`[CodeMobile Auth+PTY Backend] Workspaces root: ${getWorkspacesRoot()}`);
+  process.on('unhandledRejection', (reason) => {
+    console.error('[CodeMobile Auth+PTY Backend] Unhandled rejection:', reason);
   });
+
+  instance.server.on('error', (err) => {
+    console.error('[CodeMobile Auth+PTY Backend] Server listen error:', err);
+    process.exit(1);
+  });
+
+  const onListening = () => {
+    const addr = instance.server.address();
+    const bindInfo = typeof addr === 'string' ? addr : `${addr.address}:${addr.port}`;
+    console.log(`[CodeMobile Auth+PTY Backend] Listening on ${bindInfo}`);
+    console.log(`[CodeMobile Auth+PTY Backend] Workspaces root: ${getWorkspacesRoot()}`);
+  };
+
+  if (HOST) {
+    instance.server.listen(PORT, HOST, onListening);
+  } else {
+    // Omitting host enables dual-stack (IPv6 + IPv4) on Linux so Railway's proxy always connects
+    instance.server.listen(PORT, onListening);
+  }
 }
 
 module.exports = { createApp };

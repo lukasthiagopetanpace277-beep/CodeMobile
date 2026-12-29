@@ -19,7 +19,7 @@ enum class TerminalRendererMode(val label: String) {
 }
 
 data class RemoteTerminalConfig(
-    val serverUrl: String = "",
+    val serverUrl: String = DEFAULT_SERVER_URL,
     val authToken: String = "",
     val userId: String = "default",
     val projectId: String = "meu-projeto-web",
@@ -34,6 +34,8 @@ data class RemoteTerminalConfig(
     fun resolvedHttpBaseUrl(): String? = normalizeHttpBaseUrl(serverUrl)
 
     companion object {
+        const val DEFAULT_SERVER_URL = "https://ubuntu-2604-1-x64-production.up.railway.app"
+
         fun normalizeWsUrl(raw: String): String? {
             val trimmed = raw.trim().trimEnd('/')
             if (trimmed.isEmpty()) return null

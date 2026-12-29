@@ -10,7 +10,9 @@ class TerminalConfigStore(context: Context) {
         val renderer = TerminalRendererMode.entries.firstOrNull { it.name == rendererName }
             ?: TerminalRendererMode.NATIVE_ANSI
         return RemoteTerminalConfig(
-            serverUrl = prefs.getString("server_url", "") ?: "",
+            serverUrl = prefs.getString("server_url", RemoteTerminalConfig.DEFAULT_SERVER_URL)
+                ?.ifBlank { RemoteTerminalConfig.DEFAULT_SERVER_URL }
+                ?: RemoteTerminalConfig.DEFAULT_SERVER_URL,
             authToken = "",
             userId = prefs.getString("user_id", "") ?: "",
             projectId = prefs.getString("project_id", "~")?.ifBlank { "~" } ?: "~",

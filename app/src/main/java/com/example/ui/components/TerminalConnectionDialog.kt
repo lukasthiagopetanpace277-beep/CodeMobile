@@ -114,7 +114,7 @@ fun TerminalConnectionDialog(
                     value = serverUrl,
                     onValueChange = { serverUrl = it },
                     label = { Text("URL do Servidor (WSS / HTTPS)") },
-                    placeholder = { Text("https://seu-app.up.railway.app", color = p.textMuted) },
+                    placeholder = { Text(RemoteTerminalConfig.DEFAULT_SERVER_URL, color = p.textMuted) },
                     singleLine = true,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth().testTag("railway_url_input")

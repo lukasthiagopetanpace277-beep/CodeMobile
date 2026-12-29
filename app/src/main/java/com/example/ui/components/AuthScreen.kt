@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.auth.AuthMode
 import com.example.auth.AuthUiState
+import com.example.terminal.RemoteTerminalConfig
 import com.example.ui.theme.IdeTheme
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -196,7 +197,7 @@ fun AuthScreen(
                     value = serverUrl,
                     onValueChange = { serverUrl = it },
                     label = { Text("Servidor Linux (Railway)") },
-                    placeholder = { Text("https://seu-app.up.railway.app", color = p.textMuted) },
+                    placeholder = { Text(RemoteTerminalConfig.DEFAULT_SERVER_URL, color = p.textMuted, fontSize = 11.5.sp) },
                     leadingIcon = { Icon(Icons.Filled.Dns, null, tint = p.textSecondary, modifier = Modifier.size(18.dp)) },
                     singleLine = true,
                     colors = fieldColors,

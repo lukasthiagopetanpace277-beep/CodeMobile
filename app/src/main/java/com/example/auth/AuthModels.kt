@@ -1,5 +1,7 @@
 package com.example.auth
 
+import com.example.terminal.RemoteTerminalConfig
+
 enum class UserRole(val raw: String, val label: String) {
     ADMIN("admin", "Administrador"),
     USER("user", "Usuário");
@@ -62,7 +64,7 @@ data class AuthUiState(
     val isOfflineMode: Boolean = false,
     val isSubmitting: Boolean = false,
     val isCheckingServer: Boolean = false,
-    val serverUrl: String = "",
+    val serverUrl: String = RemoteTerminalConfig.DEFAULT_SERVER_URL,
     val lastUsername: String = "",
     val authMode: AuthMode = AuthMode.LOGIN,
     val needsSetup: Boolean = false,

@@ -103,4 +103,16 @@ class AuthIntegrationTest {
         store.clearSession()
         assertNull(store.load().sessionToken)
     }
+
+    @Test
+    fun parseRailway502ErrorReadsMessageFieldAndExplainsCause() {
+        val raw = """{"status":"error","code":502,"message":"Application failed to respond","request_id":"req-1"}"""
+        val detail = AuthApiClient.parseErrorBody(raw, "fallback")
+        assertEquals("Application failed to respond", detail)
+
+        val formatted = AuthApiClient.formatStatusError(502, detail)
+        assertTrue(formatted.contains("HTTP 502"))
+        assertTrue(formatted.contains("Application failed to respond"))
+        assertTrue(formatted.contains("terminal-backend"))
+    }
 }

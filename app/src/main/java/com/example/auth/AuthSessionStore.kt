@@ -1,9 +1,10 @@
 package com.example.auth
 
 import android.content.Context
+import com.example.terminal.RemoteTerminalConfig
 
 data class StoredAuthData(
-    val serverUrl: String = "",
+    val serverUrl: String = RemoteTerminalConfig.DEFAULT_SERVER_URL,
     val lastUsername: String = "",
     val sessionToken: String? = null,
     val sessionExpiresAt: Long = 0L,
@@ -18,7 +19,9 @@ class AuthSessionStore(context: Context) {
         val token = prefs.getString("session_token", null)?.takeIf { it.isNotBlank() }
         val expiresAt = prefs.getLong("session_expires_at", 0L)
         return StoredAuthData(
-            serverUrl = prefs.getString("server_url", "") ?: "",
+            serverUrl = prefs.getString("server_url", RemoteTerminalConfig.DEFAULT_SERVER_URL)
+                ?.ifBlank { RemoteTerminalConfig.DEFAULT_SERVER_URL }
+                ?: RemoteTerminalConfig.DEFAULT_SERVER_URL,
             lastUsername = prefs.getString("last_username", "") ?: "",
             sessionToken = token,
             sessionExpiresAt = expiresAt,

@@ -19,6 +19,14 @@ class TerminalIntegrationTest {
     @Test
     fun normalizeWsUrlConvertsHttpsAndBlocksInsecureRemoteWs() {
         assertEquals(
+            "https://ubuntu-2604-1-x64-production.up.railway.app",
+            RemoteTerminalConfig.DEFAULT_SERVER_URL
+        )
+        assertEquals(
+            "wss://ubuntu-2604-1-x64-production.up.railway.app/ws/terminal",
+            RemoteTerminalConfig.normalizeWsUrl(RemoteTerminalConfig.DEFAULT_SERVER_URL)
+        )
+        assertEquals(
             "wss://meu-terminal.up.railway.app/ws/terminal",
             RemoteTerminalConfig.normalizeWsUrl("https://meu-terminal.up.railway.app")
         )
