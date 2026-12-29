@@ -153,7 +153,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build signed release APK
-        run: ./gradlew --no-daemon --stacktrace assembleRelease
+        run: ./gradlew --no-daemon --stacktrace -PappVersionCode="${GITHUB_RUN_NUMBER}" assembleRelease
 
       - name: Verify APK signature and calculate SHA-256
         id: verify-apk
@@ -170,7 +170,8 @@ jobs:
 
       - name: Install APK on Android emulator (API 28)
         uses: reactivecircus/android-emulator-runner@v2
-        continue-on-error: true
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 28
           target: default
@@ -185,7 +186,7 @@ jobs:
             adb install -r app/build/outputs/apk/release/app-release.apk
 
       - name: Upload signed APK artifact
-        if: always() && steps.verify-apk.outcome == 'success'
+        if: success() && steps.verify-apk.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: CodeMobile-signed-release
