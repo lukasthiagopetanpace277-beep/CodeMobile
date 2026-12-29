@@ -102,7 +102,7 @@ class QemuManager {
     this.vms.set(key, vm);
     child.once('error', () => { vm.state = 'failed'; });
     child.once('exit', () => { vm.state = 'stopped'; });
-    return { enabled: true, state: vm.state, sshPort };
+    return this.waitForSsh(userId);
   }
 
   async stop(userId) {
@@ -158,6 +158,31 @@ class QemuManager {
     throw new Error('Tempo esgotado aguardando o Ubuntu e o SSH. ' + (lastError?.message || ''));
   }
 
+  async waitForSsh(userId, timeoutMs = 90000) {
+    const config = this.sshConfig(userId);
+    const started = Date.now();
+    let lastError = null;
+    while (Date.now() - started < timeoutMs) {
+      const vm = this.vms.get(this._key(userId));
+      if (!vm || vm.child.exitCode !== null) throw new Error('A VM Ubuntu encerrou durante a inicialização.');
+      try {
+        await run('ssh', [
+          '-i', config.privateKey, '-p', String(config.port),
+          '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
+          '-o', 'UserKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=3',
+          '-o', 'LogLevel=ERROR', 'ubuntu@127.0.0.1', 'true'
+        ], 5000);
+        vm.state = 'running';
+        return this.status(userId);
+      } catch (err) {
+        lastError = err;
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+    }
+    await this.stop(userId);
+    throw new Error('Tempo esgotado aguardando Ubuntu/SSH. ' + (lastError?.message || ''));
+  }
+
   shutdownAll() {
     for (const vm of this.vms.values()) {
       try { vm.child?.kill('SIGTERM'); } catch { /* process already exited */ }
@@ -180,8 +205,10 @@ function run(command, args, timeoutMs = 0) {
     const child = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-2000); });
-    child.once('error', reject);
-    child.once('exit', code => code === 0 ? resolve() : reject(new Error(command + ' falhou (' + code + '): ' + stderr)));
+    let timer = null;
+    if (timeoutMs > 0) timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(command + ' excedeu o tempo limite.')); }, timeoutMs);
+    child.once('error', err => { if (timer) clearTimeout(timer); reject(err); });
+    child.once('exit', code => { if (timer) clearTimeout(timer); code === 0 ? resolve() : reject(new Error(command + ' falhou (' + code + '): ' + stderr)); });
   });
 }
 function reservePort() {
