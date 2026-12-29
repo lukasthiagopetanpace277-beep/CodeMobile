@@ -17,6 +17,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     nodejs \
     npm \
     openssh-server \
+    openssh-client \
+    qemu-system-x86 \
+    qemu-utils \
+    cloud-image-utils \
     python3 \
     python3-pip \
     python3-venv \
